@@ -7,6 +7,7 @@ mod camera_screen;
 mod dashboard;
 mod face;
 mod lvgl;
+mod motion;
 mod server_settings;
 mod voice;
 mod weather;

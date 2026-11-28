@@ -3,6 +3,7 @@ use crate::{
     camera_screen::CameraScreen,
     dashboard::{Widget, dashboard_round_rect, dashboard_stroke, dashboard_style_home},
     lvgl::*,
+    motion::{self, Motion, Pose, Reaction},
     server_settings,
     voice::{Outcome, Session},
 };
@@ -28,6 +29,8 @@ enum Expression {
     Blink,
     Curious,
     Surprised,
+    Greeting,
+    Dizzy(u8),
     Listening([u32; 5]),
 }
 
@@ -56,10 +59,14 @@ struct Area {
 
 // Bounds of every pose, including the glow, on the fixed 480 × 480 screen.
 const FEATURES: Area = Area {
-    x1: 117,
-    y1: 140,
-    x2: 373,
+    x1: 96,
+    y1: 136,
+    x2: 398,
     y2: 324,
+};
+const EYES: Area = Area {
+    y2: 256,
+    ..FEATURES
 };
 const MOUTH: Area = Area {
     x1: 185,
@@ -89,6 +96,19 @@ unsafe extern "C" {
     fn lv_timer_set_period(timer: Widget, period: u32);
     fn lv_timer_get_user_data(timer: Widget) -> Widget;
     fn lv_tick_get() -> u32;
+    fn bsp_display_lock(timeout_ms: i32) -> bool;
+    fn bsp_display_unlock();
+    fn xTaskCreatePinnedToCore(
+        task: extern "C" fn(Widget),
+        name: *const c_char,
+        stack_bytes: u32,
+        arg: Widget,
+        priority: u32,
+        out: *mut Widget,
+        core: c_int,
+    ) -> c_int;
+    fn vTaskDelete(task: Widget);
+    fn usleep(microseconds: u32) -> c_int;
 }
 
 struct Face {
@@ -97,6 +117,7 @@ struct Face {
     dashboard: Widget,
     pages: Widget,
     frame: Cell<usize>,
+    pose: Cell<Pose>,
     panel: Widget,
     message: Widget,
     return_screen: Cell<Option<Widget>>,
@@ -140,6 +161,7 @@ pub(super) unsafe fn install(home_tile: Widget) {
             dashboard,
             pages,
             frame: Cell::new(0),
+            pose: Cell::new(Pose::default()),
             panel,
             message,
             return_screen: Cell::new(None),
@@ -167,6 +189,66 @@ pub(super) unsafe fn install(home_tile: Widget) {
             }
         }
         lv_screen_load(screen);
+        if xTaskCreatePinnedToCore(
+            read_motion,
+            c"face_motion".as_ptr(),
+            4096,
+            face,
+            3,
+            ptr::null_mut(),
+            i32::MAX,
+        ) != 1
+        {
+            printf(c"mosaic: could not start face motion\n".as_ptr());
+        }
+    }
+}
+
+// The worker owns the BMI270. Only access Face and LVGL while holding the display lock,
+// and release it before every potentially blocking I²C transfer.
+extern "C" fn read_motion(arg: Widget) {
+    if let Err(status) = motion::start() {
+        unsafe {
+            printf(c"mosaic: BMI270 unavailable (%d)\n".as_ptr(), status);
+            vTaskDelete(ptr::null_mut());
+        }
+        return;
+    }
+    let mut tracker = Motion::default();
+    let mut sampling = false;
+    loop {
+        let sample = if sampling { motion::sample() } else { None };
+        let failed = sampling && sample.is_none();
+        unsafe {
+            if bsp_display_lock(15) {
+                let face = &*arg.cast::<Face>();
+                sampling = lv_screen_active() == face.screen && face.return_screen.get().is_none();
+                let pose = if let Some(sample) = sample.filter(|_| sampling) {
+                    tracker.update(lv_tick_get(), sample)
+                } else {
+                    tracker = Motion::default();
+                    Pose::default()
+                };
+                let previous = face.pose.replace(pose);
+                if previous != pose && sampling {
+                    let area = if previous.reaction == pose.reaction {
+                        &EYES
+                    } else {
+                        &FEATURES
+                    };
+                    lv_obj_invalidate_area(face.screen, area);
+                }
+                bsp_display_unlock();
+            }
+            let delay_ms = if failed {
+                1000
+            } else if sampling {
+                40
+            } else {
+                250
+            };
+            usleep(delay_ms * 1000);
+        }
     }
 }
 
@@ -202,6 +284,9 @@ impl Face {
         }
         if self.return_screen.get().is_none() {
             self.return_screen.set(Some(active));
+            if self.pose.replace(Pose::default()) != Pose::default() {
+                unsafe { lv_obj_invalidate_area(self.screen, &FEATURES) };
+            }
         }
         if active != self.screen {
             unsafe {
@@ -352,21 +437,54 @@ fn smile(layer: Widget, cx: i32, bottom: i32, depth: i32) {
     }
 }
 
+fn dizzy_eyes(layer: Widget, phase: u8) {
+    const ORBIT: [(i32, i32); 8] = [
+        (14, 0),
+        (10, 10),
+        (0, 14),
+        (-10, 10),
+        (-14, 0),
+        (-10, -10),
+        (0, -14),
+        (10, -10),
+    ];
+    for (cx, phase_offset) in [(160, 0), (320, 4)] {
+        capsule(layer, cx, 202, 64, 64);
+        unsafe { dashboard_round_rect(layer, cx - 24, 178, 48, 48, 24, BACKGROUND) };
+        let (dx, dy) = ORBIT[(phase as usize + phase_offset) % 8];
+        capsule(layer, cx + dx, 202 + dy, 10, 10);
+    }
+}
+
 unsafe extern "C" fn draw(event: Widget) {
     let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
     let layer = unsafe { lv_event_get_layer(event) };
-    let expression = face
-        .wave
-        .get()
-        .map_or(FRAMES[face.frame.get()].0, Listening);
+    let pose = if face.return_screen.get().is_none() {
+        face.pose.get()
+    } else {
+        Pose::default()
+    };
+    let expression = match (face.wave.get(), pose.reaction) {
+        (Some(wave), _) => Listening(wave),
+        (_, Reaction::Dizzy(phase)) => Dizzy(phase),
+        (_, Reaction::PickedUp) => Greeting,
+        (_, Reaction::Idle) => FRAMES[face.frame.get()].0,
+    };
     let (gaze, left_height, right_height, right_lift) = match expression {
         Wink => (0, 76, 14, 0),
         Smile => (0, 72, 72, 0),
         Blink => (0, 12, 12, 0),
         Curious => (14, 52, 73, 11),
         Surprised => (0, 82, 82, 0),
+        Greeting => (0, 86, 86, 4),
+        Dizzy(phase) => {
+            dizzy_eyes(layer, phase);
+            smile(layer, 240, 287, -10);
+            return;
+        }
         Listening(_) => (7, 78, 84, 7),
     };
+    let gaze = gaze + pose.gaze_x;
     capsule(layer, 160 + gaze, 202, 54, left_height);
     capsule(layer, 320 + gaze, 202 - right_lift, 54, right_height);
     match expression {
@@ -380,6 +498,7 @@ unsafe extern "C" fn draw(event: Widget) {
             unsafe { dashboard_round_rect(layer, 234, 285, 12, 18, 6, BACKGROUND) };
         }
         Curious => smile(layer, 249, 292, 11),
+        Greeting => smile(layer, 240, 302, 31),
         _ => smile(layer, 240, 299, 17),
     }
 }

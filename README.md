@@ -2,6 +2,12 @@
 
 Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. Tap anywhere on the face to open the dashboard. The face returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
 
+While the face is showing, the BMI270 accelerometer lets you interact with it in three ways.
+
+- **Tilt to move the eyes.** Hold the screen facing you and lower one side as if turning a steering wheel. The eyes shift sideways as you tilt and return to their usual position when the edges are level again.
+- **Shake for a dizzy face.** Give Mosaic a quick back-and-forth shake. Its eyes spin and its mouth turns down for about 2.4 seconds after the last shake.
+- **Pick it up for a grin.** Leave Mosaic flat and still on a table for at least 1.2 seconds, then lift it. The eyes widen and the face grins. A very slow, level lift can go unnoticed because Mosaic detects pickup from changes in acceleration or tilt.
+
 Swipe **right** on the face or weather dashboard to open a full-screen live camera preview. Mosaic checks for the camera module in the **left expansion slot (H2)** each time. If the module is unavailable, the screen explains why. Swipe **left** to close the preview and return to where you started. Power off the board before attaching or removing the camera.
 
 Hold the physical **AI** button on the face or weather dashboard and speak. The mouth responds to the microphone level. A quick tap briefly shows the listening face without sending a clip. Release the button to send the clip to your Mac and see the transcript beneath the face. Swipe the text to read a longer result. Tap to dismiss it or hold AI again to dictate another phrase. [Set up Whisper on your Mac](WHISPER_SERVER.md).
