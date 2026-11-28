@@ -1,5 +1,5 @@
 idf_component_register(SRCS "board.c" "dashboard_platform.c" "wifi_picker.c" "wifi_station.c"
-    PRIV_REQUIRES esp-mosaico-bsp esp_wifi esp_netif esp_event nvs_flash esp_http_client tcp_transport mbedtls esp_timer)
+    PRIV_REQUIRES esp-mosaico-bsp mosaico_module_camera esp_wifi esp_netif esp_event nvs_flash esp_http_client tcp_transport mbedtls esp_timer)
 
 idf_component_get_property(lvgl_dir lvgl__lvgl COMPONENT_DIR)
 set(transcript_font "${lvgl_dir}/scripts/built_in_font/Montserrat-Medium.ttf")
@@ -13,11 +13,12 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" -E env "MOSAIC_TRANSCRIPT_FONT=${transcript_font}"
             "${CARGO}" build --release --locked --target "${rust_target}"
             --target-dir "${cargo_dir}" --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-    DEPENDS Cargo.toml Cargo.lock demo.rs lvgl.rs ai_button.rs dashboard.rs face.rs voice.rs whisper.rs
+    DEPENDS Cargo.toml Cargo.lock demo.rs lvgl.rs ai_button.rs camera.rs camera_screen.rs dashboard.rs face.rs voice.rs whisper.rs
             server_settings.rs weather.rs fonts/clock-digits.ttf "${transcript_font}"
     VERBATIM
 )
 add_custom_target(mosaic_rust_build DEPENDS "${rust_lib}")
-add_prebuilt_library(mosaic_rust "${rust_lib}")
+add_prebuilt_library(mosaic_rust "${rust_lib}" PRIV_REQUIRES mosaico_module_camera lvgl__lvgl)
 add_dependencies(${COMPONENT_LIB} mosaic_rust_build)
-target_link_libraries(${COMPONENT_LIB} PRIVATE mosaic_rust)
+# Resolve native compiler helpers with ESP-IDF's RISC-V ABI before the Rust archive.
+target_link_libraries(${COMPONENT_LIB} PRIVATE "-Wl,-lgcc" mosaic_rust)

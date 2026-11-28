@@ -2,6 +2,8 @@
 
 extern crate alloc;
 mod ai_button;
+mod camera;
+mod camera_screen;
 mod dashboard;
 mod face;
 mod lvgl;

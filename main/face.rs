@@ -1,5 +1,6 @@
 use crate::{
     ai_button,
+    camera_screen::CameraScreen,
     dashboard::{Widget, dashboard_round_rect, dashboard_stroke, dashboard_style_home},
     lvgl::*,
     server_settings,
@@ -92,6 +93,7 @@ unsafe extern "C" {
 
 struct Face {
     screen: Widget,
+    camera: &'static CameraScreen,
     dashboard: Widget,
     pages: Widget,
     frame: Cell<usize>,
@@ -134,6 +136,7 @@ pub(super) unsafe fn install(home_tile: Widget) {
 
         let face = Box::into_raw(Box::new(Face {
             screen,
+            camera: CameraScreen::new(),
             dashboard,
             pages,
             frame: Cell::new(0),
@@ -147,6 +150,12 @@ pub(super) unsafe fn install(home_tile: Widget) {
         .cast();
         lv_obj_add_event_cb(screen, draw, LV_EVENT_DRAW_MAIN_END, face);
         lv_obj_add_event_cb(screen, dismiss, CLICKED, face);
+        lv_obj_add_event_cb(screen, open_camera, GESTURE, face);
+        // Deliver horizontal gestures to Home. Vertical drags still chain to Settings.
+        const SCROLL_CHAIN_HOR: u32 = 1 << 8;
+        const GESTURE_BUBBLE: u32 = 1 << 15;
+        lv_obj_remove_flag(home_tile, SCROLL_CHAIN_HOR | GESTURE_BUBBLE);
+        lv_obj_add_event_cb(home_tile, open_camera, GESTURE, face);
         lv_obj_add_event_cb(panel, dismiss, CLICKED, face);
         lv_timer_create(tick, FRAMES[0].1, face);
         match ai_button::install() {
@@ -244,6 +253,15 @@ impl Face {
 unsafe extern "C" fn dismiss(event: Widget) {
     let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
     face.dismiss();
+}
+
+unsafe extern "C" fn open_camera(event: Widget) {
+    unsafe {
+        let face = &*lv_event_get_user_data(event).cast::<Face>();
+        if face.return_screen.get().is_none() && take_swipe(RIGHT) {
+            face.camera.open();
+        }
+    }
 }
 
 unsafe extern "C" fn read_button(timer: Widget) {

@@ -2,6 +2,8 @@
 
 Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. Tap anywhere on the face to open the dashboard. The face returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
 
+Swipe **right** on the face or weather dashboard to open a full-screen live camera preview. Mosaic checks for the camera module in the **left expansion slot (H2)** each time. If the module is unavailable, the screen explains why. Swipe **left** to close the preview and return to where you started. Power off the board before attaching or removing the camera.
+
 Hold the physical **AI** button on the face or weather dashboard and speak. The mouth responds to the microphone level. A quick tap briefly shows the listening face without sending a clip. Release the button to send the clip to your Mac and see the transcript beneath the face. Swipe the text to read a longer result. Tap to dismiss it or hold AI again to dictate another phrase. [Set up Whisper on your Mac](WHISPER_SERVER.md).
 
 The dashboard shows the weekday, date, and a 24-hour clock. Mosaic syncs the clock over Wi-Fi and keeps time through a disconnect. After a cold start, it displays dashes until the first time sync. The board plays a 250 ms, 600 Hz tone once at startup.
@@ -51,6 +53,10 @@ idf.py build
 ```
 
 For subsequent builds in the same shell, run `idf.py build`.
+
+The camera uses GPIO33, which the USB Serial/JTAG console also uses. New builds use UART for logs. If you are upgrading an existing `sdkconfig` with USB Serial/JTAG enabled, use `idf.py menuconfig` to select UART as the primary console, set the secondary console to None, and disable USB Serial/JTAG. USB bootloader flashing remains available.
+
+During configuration, the pinned camera component applies Espressif’s frame-capture patch to the ESP-IDF checkout and a timing patch to the managed SC101IOT sensor driver. Use the project’s `mosaic` SDK environment for this build.
 
 ### Firmware partition size
 

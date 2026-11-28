@@ -2,6 +2,9 @@
 use crate::dashboard::Widget;
 use core::ffi::{c_char, c_uint};
 pub(super) const CLICKED: c_uint = 10;
+pub(super) const GESTURE: c_uint = 16;
+pub(super) const LEFT: c_uint = 1;
+pub(super) const RIGHT: c_uint = 2;
 pub(super) const SCROLLABLE: c_uint = 1 << 4;
 pub(super) type Callback = unsafe extern "C" fn(Widget);
 unsafe extern "C" {
@@ -16,4 +19,20 @@ unsafe extern "C" {
     pub fn lv_obj_set_width(obj: Widget, width: i32);
     pub fn lv_label_create(parent: Widget) -> Widget;
     pub fn lv_label_set_text(label: Widget, text: *const c_char);
+    pub fn lv_obj_center(obj: Widget);
+    fn lv_indev_active() -> Widget;
+    fn lv_indev_get_gesture_dir(indev: Widget) -> c_uint;
+    fn lv_indev_wait_release(indev: Widget);
+}
+
+pub(super) unsafe fn take_swipe(direction: c_uint) -> bool {
+    unsafe {
+        let input = lv_indev_active();
+        if input.is_null() || lv_indev_get_gesture_dir(input) != direction {
+            return false;
+        }
+        // Consume the release too, especially on the face where a tap opens Home.
+        lv_indev_wait_release(input);
+        true
+    }
 }

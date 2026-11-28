@@ -7,7 +7,9 @@ FetchContent_Declare(mosaico_bsp
     GIT_TAG d1eef04db4c96f027891cdb05aa6c1c5f2cbc5e8
 )
 FetchContent_MakeAvailable(mosaico_bsp)
-set(EXTRA_COMPONENT_DIRS "${mosaico_bsp_SOURCE_DIR}/components/esp-mosaico-bsp")
+set(EXTRA_COMPONENT_DIRS
+    "${mosaico_bsp_SOURCE_DIR}/components/esp-mosaico-bsp"
+    "${mosaico_bsp_SOURCE_DIR}/components/mosaico_module_camera")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(mosaic_hello)
