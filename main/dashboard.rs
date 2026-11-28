@@ -3,7 +3,7 @@ use alloc::{boxed::Box, ffi::CString, format, vec};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 pub(crate) type Widget = *mut c_void;
-const BACKGROUND: u32 = 0x30221b;
+const BACKGROUND: u32 = 0x000000;
 const CREAM: u32 = 0xfffaf2;
 const CORAL: u32 = 0xe25a42;
 const MUTED: u32 = 0xcbbcaf;
