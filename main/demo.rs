@@ -2,6 +2,8 @@
 
 extern crate alloc;
 mod ai_button;
+mod breathing;
+mod breathing_screen;
 mod camera;
 mod camera_screen;
 mod dashboard;

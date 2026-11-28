@@ -1,5 +1,6 @@
 use crate::{
     ai_button,
+    breathing_screen::BreathingScreen,
     camera_screen::CameraScreen,
     dashboard::{Widget, dashboard_round_rect, dashboard_stroke, dashboard_style_home},
     lvgl::*,
@@ -45,9 +46,6 @@ const FRAMES: &[(Expression, u32)] = &[
     (Smile, 4_100),
     (Blink, 150),
 ];
-
-// LVGL 9.5 ABI, pinned in dependencies.lock.
-const LV_EVENT_DRAW_MAIN_END: c_uint = 30;
 
 #[repr(C)]
 struct Area {
@@ -114,6 +112,7 @@ unsafe extern "C" {
 struct Face {
     screen: Widget,
     camera: &'static CameraScreen,
+    breathing: &'static BreathingScreen,
     dashboard: Widget,
     pages: Widget,
     frame: Cell<usize>,
@@ -158,6 +157,7 @@ pub(super) unsafe fn install(home_tile: Widget) {
         let face = Box::into_raw(Box::new(Face {
             screen,
             camera: CameraScreen::new(),
+            breathing: BreathingScreen::new(),
             dashboard,
             pages,
             frame: Cell::new(0),
@@ -170,14 +170,14 @@ pub(super) unsafe fn install(home_tile: Widget) {
             press_started: Cell::new(0),
         }))
         .cast();
-        lv_obj_add_event_cb(screen, draw, LV_EVENT_DRAW_MAIN_END, face);
+        lv_obj_add_event_cb(screen, draw, DRAW_MAIN_END, face);
         lv_obj_add_event_cb(screen, dismiss, CLICKED, face);
-        lv_obj_add_event_cb(screen, open_camera, GESTURE, face);
+        lv_obj_add_event_cb(screen, horizontal_swipe, GESTURE, face);
         // Deliver horizontal gestures to Home. Vertical drags still chain to Settings.
         const SCROLL_CHAIN_HOR: u32 = 1 << 8;
         const GESTURE_BUBBLE: u32 = 1 << 15;
         lv_obj_remove_flag(home_tile, SCROLL_CHAIN_HOR | GESTURE_BUBBLE);
-        lv_obj_add_event_cb(home_tile, open_camera, GESTURE, face);
+        lv_obj_add_event_cb(home_tile, horizontal_swipe, GESTURE, face);
         lv_obj_add_event_cb(panel, dismiss, CLICKED, face);
         lv_timer_create(tick, FRAMES[0].1, face);
         match ai_button::install() {
@@ -200,6 +200,7 @@ pub(super) unsafe fn install(home_tile: Widget) {
         ) != 1
         {
             printf(c"mosaic: could not start face motion\n".as_ptr());
+            (*face.cast::<Face>()).breathing.unavailable();
         }
     }
 }
@@ -210,6 +211,10 @@ extern "C" fn read_motion(arg: Widget) {
     if let Err(status) = motion::start() {
         unsafe {
             printf(c"mosaic: BMI270 unavailable (%d)\n".as_ptr(), status);
+            if bsp_display_lock(-1) {
+                (*arg.cast::<Face>()).breathing.unavailable();
+                bsp_display_unlock();
+            }
             vTaskDelete(ptr::null_mut());
         }
         return;
@@ -222,15 +227,22 @@ extern "C" fn read_motion(arg: Widget) {
         unsafe {
             if bsp_display_lock(15) {
                 let face = &*arg.cast::<Face>();
-                sampling = lv_screen_active() == face.screen && face.return_screen.get().is_none();
-                let pose = if let Some(sample) = sample.filter(|_| sampling) {
-                    tracker.update(lv_tick_get(), sample)
+                let active = lv_screen_active();
+                let ambient = active == face.screen && face.return_screen.get().is_none();
+                let breathing = active == face.breathing.screen;
+                let now = lv_tick_get();
+                if breathing && sampling {
+                    face.breathing.sample(now, sample);
+                }
+                sampling = ambient || breathing;
+                let pose = if let Some(sample) = sample.filter(|_| ambient) {
+                    tracker.update(now, sample)
                 } else {
                     tracker = Motion::default();
                     Pose::default()
                 };
                 let previous = face.pose.replace(pose);
-                if previous != pose && sampling {
+                if previous != pose && ambient {
                     let area = if previous.reaction == pose.reaction {
                         &EYES
                     } else {
@@ -340,11 +352,16 @@ unsafe extern "C" fn dismiss(event: Widget) {
     face.dismiss();
 }
 
-unsafe extern "C" fn open_camera(event: Widget) {
+unsafe extern "C" fn horizontal_swipe(event: Widget) {
     unsafe {
         let face = &*lv_event_get_user_data(event).cast::<Face>();
-        if face.return_screen.get().is_none() && take_swipe(RIGHT) {
+        if face.return_screen.get().is_some() {
+            return;
+        }
+        if take_swipe(RIGHT) {
             face.camera.open();
+        } else if take_swipe(LEFT) {
+            face.breathing.open();
         }
     }
 }
@@ -418,7 +435,7 @@ unsafe extern "C" fn tick(timer: Widget) {
     }
 }
 
-fn capsule(layer: Widget, cx: i32, cy: i32, width: i32, height: i32) {
+pub(super) fn capsule(layer: Widget, cx: i32, cy: i32, width: i32, height: i32) {
     for (edge, color) in GLOW {
         let w = width + 2 * edge;
         let h = height + 2 * edge;
@@ -426,7 +443,7 @@ fn capsule(layer: Widget, cx: i32, cy: i32, width: i32, height: i32) {
     }
 }
 
-fn smile(layer: Widget, cx: i32, bottom: i32, depth: i32) {
+pub(super) fn smile(layer: Widget, cx: i32, bottom: i32, depth: i32) {
     let point = |i: i32| (cx + i * 10, bottom - depth * i * i / 16);
     for (edge, color) in GLOW {
         for i in -4..4 {

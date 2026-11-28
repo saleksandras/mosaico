@@ -23,8 +23,14 @@ struct Clock {
 unsafe extern "C" {
     pub(crate) fn dashboard_style_home(tile: Widget, background: u32, foreground: u32);
     fn dashboard_load_fonts(data: *const u8, len: usize);
-    fn dashboard_group(parent: Widget, x: i32, y: i32, width: i32, height: i32) -> Widget;
-    fn dashboard_label(
+    pub(crate) fn dashboard_group(
+        parent: Widget,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> Widget;
+    pub(crate) fn dashboard_label(
         parent: Widget,
         x: i32,
         y: i32,

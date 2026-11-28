@@ -3,6 +3,7 @@ use crate::dashboard::Widget;
 use core::ffi::{c_char, c_uint};
 pub(super) const CLICKED: c_uint = 10;
 pub(super) const GESTURE: c_uint = 16;
+pub(super) const DRAW_MAIN_END: c_uint = 30;
 pub(super) const LEFT: c_uint = 1;
 pub(super) const RIGHT: c_uint = 2;
 pub(super) const SCROLLABLE: c_uint = 1 << 4;
