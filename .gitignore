@@ -1,5 +1,6 @@
 # Build output and downloaded ESP-IDF components
 /build/
+/main/target/
 /managed_components/
 
 # Generated from the project settings in sdkconfig.defaults

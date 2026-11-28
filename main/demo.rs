@@ -1,9 +1,41 @@
-#![no_std]
+#![cfg_attr(target_os = "none", no_std)]
 
-use core::ffi::{c_char, c_int, c_void};
+extern crate alloc;
+mod dashboard;
+mod weather;
+
+use core::ffi::{c_int, c_void};
+
+#[cfg(target_os = "none")]
+mod runtime {
+    use core::alloc::{GlobalAlloc, Layout};
+    use core::ffi::c_void;
+
+    unsafe extern "C" {
+        fn memalign(alignment: usize, size: usize) -> *mut c_void;
+        fn free(ptr: *mut c_void);
+        fn abort() -> !;
+    }
+
+    struct Heap;
+    unsafe impl GlobalAlloc for Heap {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            unsafe { memalign(layout.align().max(size_of::<usize>()), layout.size()).cast() }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, _: Layout) {
+            unsafe { free(ptr.cast()) }
+        }
+    }
+    #[global_allocator]
+    static HEAP: Heap = Heap;
+    #[panic_handler]
+    fn panic(_: &core::panic::PanicInfo) -> ! {
+        unsafe { abort() }
+    }
+}
 
 unsafe extern "C" {
-    fn board_show(text: *const c_char) -> c_int;
+    fn board_show() -> c_int;
     fn board_open_speaker(sample_rate: u32, volume: c_int) -> *mut c_void;
     fn board_write(speaker: *mut c_void, samples: *mut i16, bytes: usize) -> c_int;
     fn board_close_speaker(speaker: *mut c_void) -> c_int;
@@ -25,9 +57,9 @@ fn sample(frame: usize) -> i16 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mosaic_demo() -> c_int {
-    // The BSP copies the label. The speaker handle stays valid until close.
+    // The speaker handle stays valid until close.
     unsafe {
-        let status = board_show(c"Hello, Mosaic!".as_ptr());
+        let status = board_show();
         if status != 0 {
             return status;
         }

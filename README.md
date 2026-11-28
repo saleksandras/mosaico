@@ -1,8 +1,14 @@
-# Hello, Mosaic!
+# Mosaic
 
-On boot, the ESP-Mosaico displays a centered black greeting on a white background and plays a 250 ms, 600 Hz tone once. Reset the board to hear it again.
+The home screen shows the weekday, date, and a 24-hour clock. Mosaic syncs the clock over Wi-Fi and keeps time through a disconnect. After a cold start, it displays dashes until the first time sync. The board plays a 250 ms, 600 Hz tone once at startup.
 
-The greeting, waveform, duration, and playback sequence are in `main/demo.rs`. The C adapter in `main/board.c` connects Rust to LVGL and Espressif’s display and speaker drivers. The build fetches a pinned version of the board support package, which selects the pin mapping for the CoreBoard revision.
+When online, Mosaic fetches the outdoor temperature in °C, a condition icon, and today's high and low from [Open-Meteo](https://open-meteo.com/). It refreshes every 15 minutes. Disconnecting hides the entire weather panel and shows a crossed Wi-Fi icon in the top-right corner. The forecast and clock default to Vilnius, Lithuania. To use another location, change the city label, forecast coordinates and time zone, and clock time-zone rule in `main/weather.rs`.
+
+Swipe up from Home to open **Settings**. Tap **Wi-Fi** to scan nearby networks, choose one, and enter its password if prompted. The picker has a **Back** button to return to Settings. Swipe down from Settings to return home.
+
+Mosaic remembers the last network that gave it an IP address and tries to reconnect in the background at startup. If that network is out of range, open **Settings → Wi-Fi** to choose another. A failed connection keeps your previously saved network.
+
+The dashboard layout and refresh logic are in `main/dashboard.rs`, the forecast parser is in `main/weather.rs`, and the boot tone is in `main/demo.rs`. C adapters connect Rust to LVGL and ESP-IDF's network, display, and speaker APIs. The large numerals use a subset of Inter Light under the [SIL Open Font License](main/fonts/OFL.txt).
 
 ## Build on macOS
 
@@ -32,7 +38,7 @@ Open a terminal in the directory containing this README. Activate the SDK in eac
 eim shell mosaic
 ```
 
-Inside that shell, check the SDK version, select the board target, and build. The first build downloads the board support package and its dependencies.
+Inside that shell, check the SDK version, select the board target, and build. The first build downloads the pinned board support package and dependencies, including the Rust crates in `main/Cargo.lock`.
 
 ```sh
 idf.py --version
@@ -42,6 +48,34 @@ idf.py build
 
 For subsequent builds in the same shell, run `idf.py build`.
 
+### Firmware partition size
+
+Mosaic has 16 MiB of program flash. The Wi-Fi picker build left only 3% free in ESP-IDF’s 1,500 KiB factory app partition. [partitions.csv](partitions.csv) expands that partition to 4 MiB at the same address (`0x10000`), giving the same firmware 2.57 MiB of headroom (64%). [sdkconfig.defaults](sdkconfig.defaults) selects this layout for new builds.
+
+Run `idf.py build` and look for `Smallest app partition is 0x400000 bytes`. If you see that value, the 4 MiB layout is already active. To resize it later, edit the `Size` column of the `factory` row in `partitions.csv`, rebuild, and flash.
+
+### Configure the project with menuconfig
+
+Run this command from the project root in the activated SDK shell to open the interactive configuration menu.
+
+```sh
+idf.py menuconfig
+```
+
+If your build still reports the old partition size (`0x177000`), use these steps to switch to the project layout.
+
+1. Open **Partition Table → Partition Table** and select **Custom partition table CSV**.
+2. Return to **Partition Table**, open **Custom partition CSV file**, and enter `partitions.csv`.
+3. Save and exit. Run `idf.py build` to verify the size, then `idf.py flash` to install the partition table and firmware together.
+
+Menu changes are saved in the local `sdkconfig`. To share a setting with new checkouts, add its `CONFIG_...` value to `sdkconfig.defaults`.
+
+| Menu option | When to use it |
+| --- | --- |
+| **Component config → Log → Log Level → Default log verbosity** | Choose **Debug** when troubleshooting Wi-Fi and read the output with `idf.py monitor`. |
+| **Component config → LVGL configuration → Font Usage** | Enable the font sizes used by the display or choose a default font for widgets. |
+| **Serial flasher config → Flash size** | Check that the build targets Mosaic’s 16 MiB flash. The CSV controls how much of it the app can use. |
+
 ## Flash and run
 
 Connect the ESP-Mosaico using a USB-C data cable. With only this ESP board connected, run the following command in the activated SDK shell. ESP-IDF detects the port and flashes the demo over the current application.
@@ -50,6 +84,8 @@ Connect the ESP-Mosaico using a USB-C data cable. With only this ESP board conne
 idf.py flash
 ```
 
+Use this full flash command when upgrading from the old layout so ESP-IDF writes both the new partition table and the firmware. The NVS and PHY data partitions keep their original addresses and sizes, so this upgrade requires no full-chip erase.
+
 If ESP-IDF cannot find the board, run `ls /dev/cu.*` with the board disconnected to see the existing ports. Power the board off, reconnect it by USB, and hold BOOT while powering it on. Release BOOT.
 
 Run `ls /dev/cu.*`. A new port should appear. If the list stays the same, try another data cable or USB port.
@@ -57,3 +93,7 @@ Run `ls /dev/cu.*`. A new port should appear. If the list stays the same, try an
 `/dev/cu.usbmodemXXXX` is a placeholder. If you use the `-p` option, supply the exact port name that appeared in the list. You can also retry `idf.py flash` to detect the port automatically.
 
 After flashing, restart normally with BOOT released. [ESP-Mosaico hardware guides](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/index.html)
+
+## Ideas
+
+- **Outdoor location with a nearby iPhone.** With the user’s permission, a companion app could get the iPhone’s coordinates through Core Location and send them to the ESP-Mosaico over Bluetooth Low Energy. The board could then display the phone’s latitude and longitude even when Wi-Fi is unavailable.
