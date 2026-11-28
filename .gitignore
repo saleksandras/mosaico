@@ -1,0 +1,10 @@
+# Build output and downloaded ESP-IDF components
+/build/
+/managed_components/
+
+# Generated from the project settings in sdkconfig.defaults
+/sdkconfig
+/sdkconfig.old
+
+# Local ESP-IDF installer paths
+/eim_config.toml
