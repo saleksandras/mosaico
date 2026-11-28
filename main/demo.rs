@@ -4,7 +4,11 @@ extern crate alloc;
 mod ai_button;
 mod dashboard;
 mod face;
+mod lvgl;
+mod server_settings;
+mod voice;
 mod weather;
+mod whisper;
 
 use core::ffi::{c_int, c_void};
 
@@ -59,12 +63,19 @@ fn sample(frame: usize) -> i16 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mosaic_demo() -> c_int {
-    // The speaker handle stays valid until close.
     unsafe {
         let status = board_show();
         if status != 0 {
             return status;
         }
+        let status = play_boot_tone();
+        voice::enable_microphone();
+        status
+    }
+}
+
+unsafe fn play_boot_tone() -> c_int {
+    unsafe {
         let speaker = board_open_speaker(SAMPLE_RATE as u32, 45);
         if speaker.is_null() {
             return -1;

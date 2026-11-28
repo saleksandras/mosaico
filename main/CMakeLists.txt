@@ -1,5 +1,8 @@
 idf_component_register(SRCS "board.c" "dashboard_platform.c" "wifi_picker.c" "wifi_station.c"
-    PRIV_REQUIRES esp-mosaico-bsp esp_wifi esp_netif esp_event nvs_flash esp_http_client mbedtls esp_timer)
+    PRIV_REQUIRES esp-mosaico-bsp esp_wifi esp_netif esp_event nvs_flash esp_http_client tcp_transport mbedtls esp_timer)
+
+idf_component_get_property(lvgl_dir lvgl__lvgl COMPONENT_DIR)
+set(transcript_font "${lvgl_dir}/scripts/built_in_font/Montserrat-Medium.ttf")
 
 find_program(CARGO cargo REQUIRED)
 set(rust_target riscv32imafc-unknown-none-elf)
@@ -7,9 +10,11 @@ set(cargo_dir "${CMAKE_CURRENT_BINARY_DIR}/cargo")
 set(rust_lib "${cargo_dir}/${rust_target}/release/libmosaic.a")
 add_custom_command(
     OUTPUT "${rust_lib}"
-    COMMAND "${CARGO}" build --release --locked --target "${rust_target}"
+    COMMAND "${CMAKE_COMMAND}" -E env "MOSAIC_TRANSCRIPT_FONT=${transcript_font}"
+            "${CARGO}" build --release --locked --target "${rust_target}"
             --target-dir "${cargo_dir}" --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-    DEPENDS Cargo.toml Cargo.lock demo.rs ai_button.rs dashboard.rs face.rs weather.rs fonts/clock-digits.ttf
+    DEPENDS Cargo.toml Cargo.lock demo.rs lvgl.rs ai_button.rs dashboard.rs face.rs voice.rs whisper.rs
+            server_settings.rs weather.rs fonts/clock-digits.ttf "${transcript_font}"
     VERBATIM
 )
 add_custom_target(mosaic_rust_build DEPENDS "${rust_lib}")

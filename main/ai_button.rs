@@ -29,7 +29,10 @@ const HELD: u32 = 2;
 static BUTTON: AtomicU32 = AtomicU32::new(0);
 
 extern "C" fn press(_: Button, _: *mut c_void) {
-    BUTTON.store(NEW_PRESS | HELD, Relaxed);
+    // Upper bits identify this hold even if release and re-press occur during an audio read.
+    let _ = BUTTON.fetch_update(Relaxed, Relaxed, |state| {
+        Some(state.wrapping_add(4) | NEW_PRESS | HELD)
+    });
 }
 
 extern "C" fn release(_: Button, _: *mut c_void) {
@@ -38,14 +41,18 @@ extern "C" fn release(_: Button, _: *mut c_void) {
 
 pub(super) struct Input {
     pub pressed: bool,
-    pub held: bool,
+    pub id: u32,
+}
+
+pub(super) fn still_held(id: u32) -> bool {
+    BUTTON.load(Relaxed) & !NEW_PRESS == (id | HELD)
 }
 
 pub(super) fn read() -> Input {
     let state = BUTTON.fetch_and(!NEW_PRESS, Relaxed);
     Input {
         pressed: state & NEW_PRESS != 0,
-        held: state & HELD != 0,
+        id: state & !(HELD | NEW_PRESS),
     }
 }
 
@@ -69,4 +76,23 @@ pub(super) fn install() -> Result<(), c_int> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn release_and_repress_end_the_original_capture_even_between_polls() {
+        let null = ptr::null_mut();
+        press(null, null);
+        let first = read();
+        assert!(first.pressed && still_held(first.id));
+        release(null, null);
+        press(null, null);
+        assert!(!still_held(first.id));
+        let second = read();
+        assert!(second.pressed && still_held(second.id));
+        release(null, null);
+        assert!(!still_held(second.id));
+    }
 }

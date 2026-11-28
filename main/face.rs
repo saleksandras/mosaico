@@ -1,19 +1,20 @@
 use crate::{
     ai_button,
     dashboard::{Widget, dashboard_round_rect, dashboard_stroke, dashboard_style_home},
+    lvgl::*,
+    server_settings,
+    voice::{Outcome, Session},
 };
-use alloc::boxed::Box;
+use alloc::{boxed::Box, ffi::CString, sync::Arc};
 use core::{
-    cell::Cell,
-    ffi::{c_char, c_int, c_uint},
+    cell::{Cell, RefCell},
+    ffi::{CStr, c_char, c_int, c_uint},
     ptr,
 };
 
 const IDLE_MS: u32 = 30_000;
 const BUTTON_POLL_MS: u32 = 40;
-const LISTEN_MIN_MS: u32 = 800;
-const WAVE_FRAME_MS: u32 = 140;
-const WAVE_HEIGHTS: [i32; 6] = [10, 18, 32, 38, 24, 14];
+const SHORT_TAP_POSE_MS: u32 = 800;
 const BACKGROUND: u32 = 0x160f1b;
 const LIGHT: u32 = 0xedf7ff;
 // Draw the dim outer edge first, then the lavender rim and the bright core.
@@ -26,7 +27,7 @@ enum Expression {
     Blink,
     Curious,
     Surprised,
-    Listening(usize),
+    Listening([u32; 5]),
 }
 
 use Expression::*;
@@ -42,9 +43,7 @@ const FRAMES: &[(Expression, u32)] = &[
 ];
 
 // LVGL 9.5 ABI, pinned in dependencies.lock.
-const LV_EVENT_CLICKED: c_uint = 10;
 const LV_EVENT_DRAW_MAIN_END: c_uint = 30;
-const LV_OBJ_FLAG_SCROLLABLE: c_uint = 1 << 4;
 
 #[repr(C)]
 struct Area {
@@ -68,20 +67,21 @@ const MOUTH: Area = Area {
     y2: 324,
 };
 
-type Callback = unsafe extern "C" fn(Widget);
 unsafe extern "C" {
     fn printf(format: *const c_char, ...) -> c_int;
-    fn lv_obj_create(parent: Widget) -> Widget;
-    fn lv_obj_remove_flag(obj: Widget, flags: c_uint);
-    fn lv_obj_add_event_cb(obj: Widget, cb: Callback, event: c_uint, data: Widget) -> Widget;
-    fn lv_event_get_user_data(event: Widget) -> Widget;
     fn lv_event_get_layer(event: Widget) -> Widget;
     fn lv_obj_invalidate_area(obj: Widget, area: *const Area) -> c_uint;
     fn lv_obj_get_screen(obj: Widget) -> Widget;
     fn lv_obj_get_parent(obj: Widget) -> Widget;
+    fn lv_obj_get_child(obj: Widget, index: i32) -> Widget;
+    fn lv_obj_remove_style_all(obj: Widget);
+    fn lv_obj_scroll_to_y(obj: Widget, y: i32, animate: c_uint);
+    fn lv_obj_set_style_text_align(obj: Widget, align: c_uint, selector: u32);
+    #[cfg(target_os = "none")]
+    fn lv_obj_set_style_text_font(obj: Widget, font: Widget, selector: u32);
+    #[cfg(target_os = "none")]
+    fn lv_tiny_ttf_create_data(data: *const u8, bytes: usize, pixels: i32) -> Widget;
     fn lv_obj_get_scroll_y(obj: Widget) -> i32;
-    fn lv_screen_active() -> Widget;
-    fn lv_screen_load(screen: Widget);
     fn lv_display_get_inactive_time(display: Widget) -> u32;
     fn lv_display_trigger_activity(display: Widget);
     fn lv_timer_create(cb: Callback, period: u32, data: Widget) -> Widget;
@@ -90,19 +90,17 @@ unsafe extern "C" {
     fn lv_tick_get() -> u32;
 }
 
-#[derive(Clone, Copy)]
-struct ListeningPose {
-    started: u32,
-    previous_screen: Widget,
-    phase: usize,
-}
-
 struct Face {
     screen: Widget,
     dashboard: Widget,
     pages: Widget,
     frame: Cell<usize>,
-    listening: Cell<Option<ListeningPose>>,
+    panel: Widget,
+    message: Widget,
+    return_screen: Cell<Option<Widget>>,
+    session: RefCell<Option<Arc<Session>>>,
+    wave: Cell<Option<[u32; 5]>>,
+    press_started: Cell<u32>,
 }
 
 // Called once under the display lock. Both screens and the callbacks live for
@@ -110,19 +108,46 @@ struct Face {
 pub(super) unsafe fn install(home_tile: Widget) {
     unsafe {
         let screen = lv_obj_create(ptr::null_mut());
-        lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_remove_flag(screen, SCROLLABLE);
         dashboard_style_home(screen, BACKGROUND, LIGHT);
         let dashboard = lv_obj_get_screen(home_tile);
+        let pages = lv_obj_get_parent(home_tile);
+        // board_show creates the Home and Settings tiles in this order before installing the dashboard.
+        server_settings::install(lv_obj_get_child(pages, 1), dashboard);
+
+        let panel = lv_obj_create(screen);
+        lv_obj_remove_style_all(panel);
+        lv_obj_set_pos(panel, 28, 332);
+        lv_obj_set_size(panel, 424, 131);
+        let message = lv_label_create(panel);
+        lv_obj_set_width(message, 418);
+        lv_obj_set_style_text_align(message, 2, 0); // LV_TEXT_ALIGN_CENTER
+        #[cfg(target_os = "none")]
+        {
+            static FONT: &[u8] = include_bytes!(env!("MOSAIC_TRANSCRIPT_FONT"));
+            let font = lv_tiny_ttf_create_data(FONT.as_ptr(), FONT.len(), 24);
+            if !font.is_null() {
+                lv_obj_set_style_text_font(message, font, 0);
+            }
+        }
+        crate::dashboard::dashboard_set_visible(panel, false);
+
         let face = Box::into_raw(Box::new(Face {
             screen,
             dashboard,
-            pages: lv_obj_get_parent(home_tile),
+            pages,
             frame: Cell::new(0),
-            listening: Cell::new(None),
+            panel,
+            message,
+            return_screen: Cell::new(None),
+            session: RefCell::new(None),
+            wave: Cell::new(None),
+            press_started: Cell::new(0),
         }))
         .cast();
         lv_obj_add_event_cb(screen, draw, LV_EVENT_DRAW_MAIN_END, face);
-        lv_obj_add_event_cb(screen, open_dashboard, LV_EVENT_CLICKED, face);
+        lv_obj_add_event_cb(screen, dismiss, CLICKED, face);
+        lv_obj_add_event_cb(panel, dismiss, CLICKED, face);
         lv_timer_create(tick, FRAMES[0].1, face);
         match ai_button::install() {
             Ok(()) => {
@@ -136,61 +161,127 @@ pub(super) unsafe fn install(home_tile: Widget) {
     }
 }
 
-unsafe extern "C" fn open_dashboard(event: Widget) {
-    unsafe {
-        let face = &*lv_event_get_user_data(event).cast::<Face>();
-        face.listening.set(None);
-        lv_display_trigger_activity(ptr::null_mut());
-        lv_screen_load(face.dashboard);
+impl Face {
+    fn message(&self, text: &CStr) {
+        unsafe {
+            lv_label_set_text(self.message, text.as_ptr());
+            lv_obj_scroll_to_y(self.panel, 0, 0);
+            crate::dashboard::dashboard_set_visible(self.panel, true);
+        }
+    }
+
+    fn set_wave(&self, wave: Option<[u32; 5]>) {
+        let old = self.wave.replace(wave);
+        if old != wave {
+            let area = if old.is_some() && wave.is_some() {
+                &MOUTH
+            } else {
+                &FEATURES
+            };
+            unsafe {
+                lv_obj_invalidate_area(self.screen, area);
+            }
+        }
+    }
+
+    fn begin(&self, press: u32) {
+        let active = unsafe { lv_screen_active() };
+        if active != self.screen
+            && (active != self.dashboard || unsafe { lv_obj_get_scroll_y(self.pages) } != 0)
+        {
+            return;
+        }
+        if self.return_screen.get().is_none() {
+            self.return_screen.set(Some(active));
+        }
+        if active != self.screen {
+            unsafe {
+                lv_screen_load(self.screen);
+            }
+        }
+        self.press_started.set(unsafe { lv_tick_get() });
+        if !ai_button::still_held(press) {
+            self.short_tap();
+            return;
+        }
+        let session = server_settings::load()
+            .ok_or("Set your Mac's address in Settings > Transcription server.")
+            .and_then(|server| Session::start(press, server));
+        match session {
+            Ok(session) => {
+                self.session.replace(Some(session));
+                self.set_wave(Some([0; 5]));
+                self.message(c"Listening...");
+            }
+            Err(reason) => {
+                self.set_wave(None);
+                self.message(&CString::new(reason).unwrap());
+            }
+        }
+    }
+
+    fn short_tap(&self) {
+        self.set_wave(Some([0; 5]));
+        self.message(c"Hold AI while speaking.");
+    }
+
+    fn dismiss(&self) {
+        if let Some(session) = self.session.take() {
+            session.cancel();
+        }
+        self.set_wave(None);
+        unsafe {
+            crate::dashboard::dashboard_set_visible(self.panel, false);
+            lv_display_trigger_activity(ptr::null_mut());
+            let target = self.return_screen.take().unwrap_or(self.dashboard);
+            if target != lv_screen_active() {
+                lv_screen_load(target);
+            }
+        }
     }
 }
 
+unsafe extern "C" fn dismiss(event: Widget) {
+    let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
+    face.dismiss();
+}
+
 unsafe extern "C" fn read_button(timer: Widget) {
+    let face = unsafe { &*lv_timer_get_user_data(timer).cast::<Face>() };
     let input = ai_button::read();
-    unsafe {
-        let face = &*lv_timer_get_user_data(timer).cast::<Face>();
+    // The worker only publishes audio levels and its result. All widgets stay on the LVGL task.
+    let session = face.session.borrow().clone();
+    if let Some(session) = session {
+        if let Some(outcome) = session.take_result() {
+            face.session.take();
+            match outcome {
+                Outcome::ShortTap => face.short_tap(),
+                Outcome::Message(text) => {
+                    face.set_wave(None);
+                    face.message(&text);
+                }
+            }
+        } else if session
+            .transcribing
+            .load(core::sync::atomic::Ordering::Acquire)
+        {
+            if face.wave.get().is_some() {
+                face.set_wave(None);
+                face.message(c"Transcribing...");
+            }
+        } else if let Some(mut wave) = face.wave.get() {
+            wave.rotate_left(1);
+            wave[4] = session.level.load(core::sync::atomic::Ordering::Relaxed);
+            face.set_wave(Some(wave));
+        }
+    }
+    if face.session.borrow().is_none() {
         if input.pressed {
-            let active = lv_screen_active();
-            if active != face.screen
-                && (active != face.dashboard || lv_obj_get_scroll_y(face.pages) != 0)
-            {
-                return;
-            }
-            let previous_screen = face
-                .listening
-                .get()
-                .map_or(active, |pose| pose.previous_screen);
-            face.listening.set(Some(ListeningPose {
-                started: lv_tick_get(),
-                previous_screen,
-                phase: 0,
-            }));
-            if active != face.screen {
-                lv_screen_load(face.screen);
-            } else {
-                lv_obj_invalidate_area(face.screen, &FEATURES);
-            }
-            return;
-        }
-        let Some(mut pose) = face.listening.get() else {
-            return;
-        };
-        let elapsed = lv_tick_get().wrapping_sub(pose.started);
-        if !input.held && elapsed >= LISTEN_MIN_MS {
-            face.listening.set(None);
-            if pose.previous_screen == face.dashboard {
-                lv_display_trigger_activity(ptr::null_mut());
-                lv_screen_load(face.dashboard);
-            } else {
-                lv_obj_invalidate_area(face.screen, &FEATURES);
-            }
-            return;
-        }
-        let phase = (elapsed / WAVE_FRAME_MS) as usize % WAVE_HEIGHTS.len();
-        if pose.phase != phase {
-            pose.phase = phase;
-            face.listening.set(Some(pose));
-            lv_obj_invalidate_area(face.screen, &MOUTH);
+            face.begin(input.id);
+        } else if face.wave.get().is_some()
+            && unsafe { lv_tick_get() }.wrapping_sub(face.press_started.get()) >= SHORT_TAP_POSE_MS
+        {
+            face.dismiss();
         }
     }
 }
@@ -198,7 +289,7 @@ unsafe extern "C" fn read_button(timer: Widget) {
 unsafe extern "C" fn tick(timer: Widget) {
     unsafe {
         let face = &*lv_timer_get_user_data(timer).cast::<Face>();
-        if face.listening.get().is_some() {
+        if face.return_screen.get().is_some() {
             return;
         }
         let active = lv_screen_active();
@@ -247,9 +338,9 @@ unsafe extern "C" fn draw(event: Widget) {
     let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
     let layer = unsafe { lv_event_get_layer(event) };
     let expression = face
-        .listening
+        .wave
         .get()
-        .map_or(FRAMES[face.frame.get()].0, |pose| Listening(pose.phase));
+        .map_or(FRAMES[face.frame.get()].0, Listening);
     let (gaze, left_height, right_height, right_lift) = match expression {
         Wink => (0, 76, 14, 0),
         Smile => (0, 72, 72, 0),
@@ -261,10 +352,9 @@ unsafe extern "C" fn draw(event: Widget) {
     capsule(layer, 160 + gaze, 202, 54, left_height);
     capsule(layer, 320 + gaze, 202 - right_lift, 54, right_height);
     match expression {
-        Listening(phase) => {
-            for i in 0..5 {
-                let height = WAVE_HEIGHTS[(phase + i) % WAVE_HEIGHTS.len()];
-                capsule(layer, 204 + 18 * i as i32, 293, 8, height);
+        Listening(levels) => {
+            for (i, level) in levels.iter().enumerate() {
+                capsule(layer, 204 + 18 * i as i32, 293, 8, 8 + *level as i32);
             }
         }
         Surprised => {

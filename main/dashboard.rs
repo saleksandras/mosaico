@@ -35,7 +35,7 @@ unsafe extern "C" {
     ) -> Widget;
     fn dashboard_weather_icon(parent: Widget, x: i32, y: i32) -> Widget;
     fn dashboard_set_symbol(icon: Widget, symbol: u32);
-    fn dashboard_set_visible(obj: Widget, visible: bool);
+    pub(crate) fn dashboard_set_visible(obj: Widget, visible: bool);
     fn lv_label_set_text(obj: Widget, text: *const c_char);
     fn dashboard_clock_read(out: *mut Clock) -> bool;
     fn dashboard_start_fetch(model: *mut c_void) -> bool;
