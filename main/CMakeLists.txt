@@ -9,7 +9,7 @@ add_custom_command(
     OUTPUT "${rust_lib}"
     COMMAND "${CARGO}" build --release --locked --target "${rust_target}"
             --target-dir "${cargo_dir}" --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-    DEPENDS Cargo.toml Cargo.lock demo.rs dashboard.rs face.rs weather.rs fonts/clock-digits.ttf
+    DEPENDS Cargo.toml Cargo.lock demo.rs ai_button.rs dashboard.rs face.rs weather.rs fonts/clock-digits.ttf
     VERBATIM
 )
 add_custom_target(mosaic_rust_build DEPENDS "${rust_lib}")

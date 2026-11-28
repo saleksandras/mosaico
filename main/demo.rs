@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "none", no_std)]
 
 extern crate alloc;
+mod ai_button;
 mod dashboard;
 mod face;
 mod weather;

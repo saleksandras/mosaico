@@ -2,6 +2,8 @@
 
 Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. Tap anywhere on the face to open the dashboard. The face returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
 
+Press the physical **AI** button on the face or weather dashboard. The face raises its gaze and its mouth becomes a moving waveform. A quick press shows the expression for 0.8 seconds. Hold the button to keep it visible longer, then release to return to the previous view. The microphone stays off during the animation.
+
 The dashboard shows the weekday, date, and a 24-hour clock. Mosaic syncs the clock over Wi-Fi and keeps time through a disconnect. After a cold start, it displays dashes until the first time sync. The board plays a 250 ms, 600 Hz tone once at startup.
 
 When online, Mosaic fetches the outdoor temperature in °C, a condition icon, and today's high and low from [Open-Meteo](https://open-meteo.com/). It refreshes every 15 minutes. Disconnecting hides the entire weather panel and shows a crossed Wi-Fi icon in the top-right corner. The forecast and clock default to Vilnius, Lithuania. To use another location, change the city label, forecast coordinates and time zone, and clock time-zone rule in `main/weather.rs`.
