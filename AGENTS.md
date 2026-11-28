@@ -2,6 +2,10 @@
 
 Mosaic uses custom instructions, capabilities, and data to tailor ChatGPT to the project.
 
+## Implementation language
+
+All agents working on Mosaic must use Rust as the primary implementation language. Propose a non-Rust solution only when a specific technical constraint requires it. Explain the constraint, describe which part needs the alternative, and wait for the user's explicit approval before implementing that part.
+
 ## ESP-Mosaico hardware
 
 ESP-Mosaico is an expandable smart interaction development kit based on the Espressif ESP32-S31. It targets magnetic expansion toys, motion sensing, square touch display HMI, and edge voice and multimedia applications.

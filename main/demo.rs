@@ -2,6 +2,7 @@
 
 extern crate alloc;
 mod dashboard;
+mod face;
 mod weather;
 
 use core::ffi::{c_int, c_void};

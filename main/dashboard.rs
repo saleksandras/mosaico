@@ -2,7 +2,7 @@ use crate::weather::{self, Forecast, Symbol};
 use alloc::{boxed::Box, ffi::CString, format, vec};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
-type Widget = *mut c_void;
+pub(crate) type Widget = *mut c_void;
 const BACKGROUND: u32 = 0x30221b;
 const CREAM: u32 = 0xfffaf2;
 const CORAL: u32 = 0xe25a42;
@@ -21,7 +21,7 @@ struct Clock {
 }
 
 unsafe extern "C" {
-    fn dashboard_style_home(tile: Widget, background: u32, foreground: u32);
+    pub(crate) fn dashboard_style_home(tile: Widget, background: u32, foreground: u32);
     fn dashboard_load_fonts(data: *const u8, len: usize);
     fn dashboard_group(parent: Widget, x: i32, y: i32, width: i32, height: i32) -> Widget;
     fn dashboard_label(
@@ -46,8 +46,24 @@ unsafe extern "C" {
     fn bsp_display_unlock();
     fn setenv(key: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
     fn tzset();
-    fn dashboard_round_rect(layer: Widget, x: i32, y: i32, w: i32, h: i32, radius: i32, color: u32);
-    fn dashboard_stroke(layer: Widget, x1: i32, y1: i32, x2: i32, y2: i32, w: i32, color: u32);
+    pub(crate) fn dashboard_round_rect(
+        layer: Widget,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        radius: i32,
+        color: u32,
+    );
+    pub(crate) fn dashboard_stroke(
+        layer: Widget,
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+        w: i32,
+        color: u32,
+    );
 }
 
 fn text(label: Widget, value: &CStr) {
@@ -100,6 +116,7 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         text(credit, c"Open-Meteo");
         let hint = dashboard_label(tile, 244, 438, 204, 14, MUTED, true);
         text(hint, c"Swipe up for Settings");
+        crate::face::install(tile);
         Box::into_raw(Box::new(Home {
             date,
             clock,
