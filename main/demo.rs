@@ -2,6 +2,7 @@
 
 extern crate alloc;
 mod ai_button;
+mod audio;
 mod breathing;
 mod breathing_screen;
 mod camera;
@@ -74,7 +75,7 @@ pub extern "C" fn mosaic_demo() -> c_int {
             return status;
         }
         let status = play_boot_tone();
-        voice::enable_microphone();
+        audio::start_after_boot_tone();
         status
     }
 }

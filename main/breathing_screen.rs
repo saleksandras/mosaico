@@ -1,4 +1,5 @@
 use crate::{
+    audio,
     breathing::{Breathing, Phase, Reading},
     dashboard::{
         Widget, dashboard_group, dashboard_label, dashboard_set_visible, dashboard_style_home,
@@ -26,6 +27,7 @@ const MINT: u32 = 0x94e4cf;
 
 pub(super) struct BreathingScreen {
     pub screen: Widget,
+    face: Widget,
     origin: Cell<Widget>,
     drawing: Widget,
     title: Widget,
@@ -37,7 +39,7 @@ pub(super) struct BreathingScreen {
 }
 
 impl BreathingScreen {
-    pub unsafe fn new() -> &'static Self {
+    pub unsafe fn new(face: Widget) -> &'static Self {
         unsafe {
             let screen = lv_obj_create(ptr::null_mut());
             lv_obj_remove_flag(screen, SCROLLABLE);
@@ -52,9 +54,10 @@ impl BreathingScreen {
             let drawing = dashboard_group(screen, 85, 156, 310, 142);
             let movement = label(333, 32, MINT);
             let back = label(431, 14, INK);
-            lv_label_set_text(back, c"Swipe right to return".as_ptr());
+            lv_label_set_text(back, c"Swipe right to return or down for face".as_ptr());
             let view = Box::leak(Box::new(Self {
                 screen,
+                face,
                 title,
                 hint,
                 drawing,
@@ -67,7 +70,8 @@ impl BreathingScreen {
             let data = ptr::from_ref(view).cast_mut().cast();
             lv_obj_add_event_cb(drawing, draw, DRAW_MAIN_END, data);
             lv_obj_add_event_cb(screen, back_swipe, GESTURE, data);
-            lv_obj_add_event_cb(screen, calibrate, CLICKED, data);
+            lv_obj_add_event_cb(screen, tap, CLICKED, data);
+            lv_obj_add_event_cb(screen, silence, SCREEN_UNLOAD_START, data);
             view
         }
     }
@@ -94,7 +98,7 @@ impl BreathingScreen {
     pub fn sample(&self, now: u32, sample: Option<[f32; 3]>) {
         if let Some(raw) = sample {
             if !self.available.replace(true) {
-                self.detector.replace(Breathing::default());
+                self.detector.borrow_mut().sensor_recovered();
             }
             let reading = self.detector.borrow_mut().sample(now, raw);
             self.render(reading);
@@ -108,12 +112,11 @@ impl BreathingScreen {
         let old = self.shown.replace(Some(reading));
         unsafe {
             if old.map(|v| v.phase) != Some(reading.phase) {
+                audio::announce(Some(reading.phase));
                 let (title, hint): (&CStr, &CStr) = match reading.phase {
-                    Ready => (
-                        c"Settling",
-                        c"Breathe out and let the board settle.\nTracking starts automatically.",
-                    ),
-                    Settle => (c"Breathe out", c"Let the board settle on your chest."),
+                    Ready => (c"Tap to start", c"Rest Mosaic on your chest. Tap anywhere."),
+                    AutoSettle => (c"Settling", c"Breathe out and let the board settle."),
+                    GuidedSettle => (c"Breathe out", c"Let the board settle on your chest."),
                     LearnIn => (
                         c"Breathe in slowly",
                         c"Follow the face for one calibration breath.",
@@ -158,20 +161,24 @@ fn offline() -> Reading {
     }
 }
 
-unsafe extern "C" fn calibrate(event: Widget) {
+unsafe extern "C" fn silence(_: Widget) {
+    audio::announce(None);
+}
+
+unsafe extern "C" fn tap(event: Widget) {
     let view = unsafe { &*lv_event_get_user_data(event).cast::<BreathingScreen>() };
     if view.available.get() {
-        let reading = view.detector.borrow_mut().start();
+        let reading = view.detector.borrow_mut().tap();
         view.render(reading);
     }
 }
 
 unsafe extern "C" fn back_swipe(event: Widget) {
     unsafe {
-        if take_swipe(RIGHT) {
-            let view = &*lv_event_get_user_data(event).cast::<BreathingScreen>();
+        let view = &*lv_event_get_user_data(event).cast::<BreathingScreen>();
+        if let Some(target) = back_swipe_target(RIGHT, view.origin.get(), view.face) {
             lv_display_trigger_activity(ptr::null_mut());
-            lv_screen_load(view.origin.get());
+            lv_screen_load(target);
         }
     }
 }

@@ -120,8 +120,8 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         text(location, &location_text);
         let credit = dashboard_label(panel, 32, 161, 180, 14, MUTED, false);
         text(credit, c"Open-Meteo");
-        let hint = dashboard_label(tile, 244, 438, 204, 14, MUTED, true);
-        text(hint, c"Swipe up for Settings");
+        let hint = dashboard_label(tile, 180, 438, 268, 14, MUTED, true);
+        text(hint, c"Swipe up for Settings or down for face");
         crate::face::install(tile);
         Box::into_raw(Box::new(Home {
             date,

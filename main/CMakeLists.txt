@@ -13,7 +13,8 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" -E env "MOSAIC_TRANSCRIPT_FONT=${transcript_font}"
             "${CARGO}" build --release --locked --target "${rust_target}"
             --target-dir "${cargo_dir}" --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-    DEPENDS Cargo.toml Cargo.lock demo.rs lvgl.rs ai_button.rs breathing.rs breathing_screen.rs camera.rs camera_screen.rs dashboard.rs face.rs motion.rs voice.rs whisper.rs
+    DEPENDS Cargo.toml Cargo.lock demo.rs lvgl.rs ai_button.rs audio.rs audio/inhaling.pcm audio/exhaling.pcm
+            breathing.rs breathing_screen.rs camera.rs camera_screen.rs dashboard.rs face.rs motion.rs voice.rs whisper.rs
             server_settings.rs weather.rs fonts/clock-digits.ttf "${transcript_font}"
     VERBATIM
 )

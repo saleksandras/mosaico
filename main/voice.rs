@@ -1,5 +1,5 @@
 use crate::{
-    ai_button,
+    ai_button, audio,
     whisper::{self, Failure, SAMPLE_RATE},
 };
 use alloc::{boxed::Box, ffi::CString, sync::Arc};
@@ -16,12 +16,7 @@ use core::{
 
 const MAX_SAMPLES: usize = 15 * SAMPLE_RATE;
 const BLOCK: usize = SAMPLE_RATE / 50; // 20 ms of mono audio
-static AUDIO_READY: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
-
-pub(super) fn enable_microphone() {
-    AUDIO_READY.store(true, Release);
-}
 
 #[repr(C)]
 struct SampleFormat {
@@ -136,7 +131,7 @@ pub(super) struct Session {
 
 impl Session {
     pub fn start(press: u32, server: SocketAddrV4) -> Result<Arc<Self>, Failure> {
-        if !AUDIO_READY.load(Acquire) {
+        if !audio::ready() {
             return Err("Starting audio. Press AI again in a moment.");
         }
         if !unsafe { wifi_station_is_connected() } {
@@ -197,6 +192,10 @@ impl Session {
             return Ok(None);
         }
         let mut clip = Clip::new()?;
+        let _codec = audio::lock_codec(1000).ok_or("Audio is busy. Hold AI and try again.")?;
+        if !self.holding() {
+            return Ok(None);
+        }
         let mic = Microphone::open()?;
         let mut block = [0_i16; BLOCK];
         let mut peak = 0;

@@ -4,8 +4,11 @@ use core::ffi::{c_char, c_uint};
 pub(super) const CLICKED: c_uint = 10;
 pub(super) const GESTURE: c_uint = 16;
 pub(super) const DRAW_MAIN_END: c_uint = 30;
+pub(super) const SCREEN_UNLOAD_START: c_uint = 46;
+pub(super) const SCREEN_LOADED: c_uint = 48;
 pub(super) const LEFT: c_uint = 1;
 pub(super) const RIGHT: c_uint = 2;
+pub(super) const DOWN: c_uint = 8;
 pub(super) const SCROLLABLE: c_uint = 1 << 4;
 pub(super) type Callback = unsafe extern "C" fn(Widget);
 unsafe extern "C" {
@@ -35,5 +38,21 @@ pub(super) unsafe fn take_swipe(direction: c_uint) -> bool {
         // Consume the release too, especially on the face where a tap opens Home.
         lv_indev_wait_release(input);
         true
+    }
+}
+
+pub(super) unsafe fn back_swipe_target(
+    back: c_uint,
+    origin: Widget,
+    face: Widget,
+) -> Option<Widget> {
+    unsafe {
+        if take_swipe(DOWN) {
+            Some(face)
+        } else if take_swipe(back) {
+            Some(origin)
+        } else {
+            None
+        }
     }
 }

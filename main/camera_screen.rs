@@ -47,6 +47,7 @@ unsafe extern "C" {
 // outside the LVGL lock. The camera task owns all access to the capture driver.
 pub(super) struct CameraScreen {
     screen: Widget,
+    face: Widget,
     status: Widget,
     origin: Cell<Widget>,
     displayed: Cell<Option<(Widget, Pixels)>>,
@@ -55,7 +56,7 @@ pub(super) struct CameraScreen {
 }
 
 impl CameraScreen {
-    pub unsafe fn new() -> &'static Self {
+    pub unsafe fn new(face: Widget) -> &'static Self {
         unsafe {
             let screen = lv_obj_create(ptr::null_mut());
             lv_obj_remove_flag(screen, SCROLLABLE);
@@ -65,12 +66,13 @@ impl CameraScreen {
             lv_obj_set_style_text_align(status, 2, 0); // LV_TEXT_ALIGN_CENTER
             lv_obj_center(status);
             let hint = lv_label_create(screen);
-            lv_label_set_text(hint, c"Swipe left to go back".as_ptr());
+            lv_label_set_text(hint, c"Swipe left to go back or down for face".as_ptr());
             lv_obj_set_width(hint, 480);
             lv_obj_set_style_text_align(hint, 2, 0);
             lv_obj_set_pos(hint, 0, 424);
             let view = Box::leak(Box::new(Self {
                 screen,
+                face,
                 status,
                 origin: Cell::new(ptr::null_mut()),
                 displayed: Cell::new(None),
@@ -169,12 +171,12 @@ impl CameraScreen {
 
 unsafe extern "C" fn back(event: Widget) {
     unsafe {
-        if take_swipe(LEFT) {
-            let view = &*lv_event_get_user_data(event).cast::<CameraScreen>();
+        let view = &*lv_event_get_user_data(event).cast::<CameraScreen>();
+        if let Some(target) = back_swipe_target(LEFT, view.origin.get(), view.face) {
             view.request.fetch_add(1, Release);
             view.message(c"");
             lv_display_trigger_activity(ptr::null_mut());
-            lv_screen_load(view.origin.get());
+            lv_screen_load(target);
         }
     }
 }

@@ -11,7 +11,8 @@ const MIN_SPAN: f32 = 0.004;
 pub(super) enum Phase {
     #[default]
     Ready,
-    Settle,
+    AutoSettle,
+    GuidedSettle,
     LearnIn,
     LearnOut,
     Still,
@@ -109,9 +110,24 @@ fn largest(v: [f32; 3]) -> usize {
 }
 
 impl Breathing {
-    pub fn start(&mut self) -> Reading {
+    pub fn tap(&mut self) -> Reading {
+        match self.phase {
+            Phase::Ready => self.reset_to(Phase::AutoSettle),
+            // Ignore a second tap while acquiring the resting position.
+            Phase::AutoSettle => self.reading(None, 0),
+            _ => self.reset_to(Phase::GuidedSettle),
+        }
+    }
+
+    pub fn sensor_recovered(&mut self) {
+        if self.phase != Phase::Ready {
+            self.reset_to(Phase::AutoSettle);
+        }
+    }
+
+    fn reset_to(&mut self, phase: Phase) -> Reading {
         *self = Self {
-            phase: Phase::Settle,
+            phase,
             ..Self::default()
         };
         self.reading(None, 0)
@@ -135,6 +151,9 @@ impl Breathing {
 
     pub fn sample(&mut self, now: u32, raw: [f32; 3]) -> Reading {
         use Phase::*;
+        if self.phase == Ready {
+            return Reading::default();
+        }
         let dt = match self.last_sample.replace(now) {
             Some(last) => now.wrapping_sub(last),
             None => {
@@ -164,13 +183,12 @@ impl Breathing {
             && (dt > 400 || jitter > 0.10 || excursion > limit)
         {
             if matches!(self.phase, Still | Inhaling | Exhaling) && self.signed_span == 0.0 {
-                *self = Self::default();
-                return self.reading(None, 0);
+                return self.reset_to(AutoSettle);
             }
             self.phase = Moved;
         }
         match self.phase {
-            Ready => {
+            AutoSettle => {
                 if excursion > 0.006 || jitter > 0.012 || dt > 400 {
                     self.rest = self.filtered;
                     self.started = now;
@@ -180,7 +198,7 @@ impl Breathing {
                 self.reading(None, 0)
             }
             Weak | Moved => self.reading(Some(excursion), 0),
-            Settle => {
+            GuidedSettle => {
                 // Ignore the initial touch. Learn the noise floor only while settling.
                 if elapsed > 650 {
                     if jitter > 0.025 || dt > 400 {
@@ -246,7 +264,7 @@ impl Breathing {
                     expansion: (32.0 * (signal / span).clamp(0.0, 1.0)) as i32,
                 }
             }
-            Offline => self.reading(None, 0),
+            Ready | Offline => self.reading(None, 0),
         }
     }
 }
@@ -264,7 +282,7 @@ mod tests {
     impl Trace {
         fn new(axis: usize) -> Self {
             let mut detector = Breathing::default();
-            detector.start();
+            detector.reset_to(Phase::GuidedSettle);
             Self {
                 detector,
                 now: u32::MAX - 4000,
@@ -317,13 +335,19 @@ mod tests {
     }
 
     #[test]
-    fn opening_without_a_tap_tracks_small_rises_and_falls_in_displayed_mg() {
+    fn waits_for_a_tap_then_tracks_small_rises_and_falls_in_displayed_mg() {
         let mut trace = Trace {
             detector: Breathing::default(),
             now: u32::MAX - 1600,
             axis: 2,
         };
-        assert_eq!(trace.feed(0.0).phase, Phase::Ready);
+        assert_eq!(trace.ramp(0.0, 0.0, 80), Reading::default());
+        assert_eq!(trace.ramp(0.0, 0.05, 50), Reading::default());
+        trace.detector.sensor_recovered();
+        assert_eq!(trace.feed(0.0), Reading::default());
+        assert_eq!(trace.detector.tap().phase, Phase::AutoSettle);
+        assert_eq!(trace.detector.tap().phase, Phase::AutoSettle);
+        assert_eq!(trace.feed(0.0).phase, Phase::AutoSettle);
         assert_eq!(trace.ramp(0.0, 0.0, 26).phase, Phase::Still);
         let inhale = trace.ramp(0.0, -0.010, 130);
         assert!(matches!(inhale.mg, Some(9..=10)));
@@ -361,8 +385,9 @@ mod tests {
             now: 0,
             axis: 1,
         };
+        trace.detector.tap();
         trace.ramp(0.0, 0.0, 30);
-        assert_eq!(trace.feed(0.3).phase, Phase::Ready);
+        assert_eq!(trace.feed(0.3).phase, Phase::AutoSettle);
         assert_eq!(trace.ramp(0.3, 0.3, 30).mg, Some(0));
         assert_eq!(trace.ramp(0.3, 0.31, 80).phase, Phase::Inhaling);
     }
@@ -375,7 +400,7 @@ mod tests {
             trace.feed(if i % 2 == 0 { 0.001 } else { -0.001 });
         }
         assert_eq!(trace.feed(0.0).phase, Phase::Weak);
-        trace.detector.start();
+        trace.detector.tap();
         trace.ramp(0.0, 0.0, 66);
         trace.ramp(0.0, 0.035, 80);
         assert_eq!(trace.ramp(0.035, 0.035, 80).phase, Phase::Weak);
@@ -386,7 +411,7 @@ mod tests {
         let mut trace = Trace::new(2);
         trace.calibrate(0.025);
         assert_eq!(trace.feed(0.45).phase, Phase::Moved);
-        trace.detector.start();
+        trace.detector.tap();
         trace.calibrate(-0.03);
         trace.now = trace.now.wrapping_add(850);
         assert_eq!(trace.feed(0.0).phase, Phase::Moved);

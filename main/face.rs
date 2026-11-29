@@ -92,6 +92,7 @@ unsafe extern "C" {
     fn lv_display_trigger_activity(display: Widget);
     fn lv_timer_create(cb: Callback, period: u32, data: Widget) -> Widget;
     fn lv_timer_set_period(timer: Widget, period: u32);
+    fn lv_timer_reset(timer: Widget);
     fn lv_timer_get_user_data(timer: Widget) -> Widget;
     fn lv_tick_get() -> u32;
     fn bsp_display_lock(timeout_ms: i32) -> bool;
@@ -156,8 +157,8 @@ pub(super) unsafe fn install(home_tile: Widget) {
 
         let face = Box::into_raw(Box::new(Face {
             screen,
-            camera: CameraScreen::new(),
-            breathing: BreathingScreen::new(),
+            camera: CameraScreen::new(screen),
+            breathing: BreathingScreen::new(screen),
             dashboard,
             pages,
             frame: Cell::new(0),
@@ -172,14 +173,17 @@ pub(super) unsafe fn install(home_tile: Widget) {
         .cast();
         lv_obj_add_event_cb(screen, draw, DRAW_MAIN_END, face);
         lv_obj_add_event_cb(screen, dismiss, CLICKED, face);
-        lv_obj_add_event_cb(screen, horizontal_swipe, GESTURE, face);
-        // Deliver horizontal gestures to Home. Vertical drags still chain to Settings.
+        lv_obj_add_event_cb(screen, navigate, GESTURE, face);
+        // The tileview scrolls up to Settings. Home handles left, right, and down.
         const SCROLL_CHAIN_HOR: u32 = 1 << 8;
         const GESTURE_BUBBLE: u32 = 1 << 15;
         lv_obj_remove_flag(home_tile, SCROLL_CHAIN_HOR | GESTURE_BUBBLE);
-        lv_obj_add_event_cb(home_tile, horizontal_swipe, GESTURE, face);
+        lv_obj_add_event_cb(home_tile, navigate, GESTURE, face);
         lv_obj_add_event_cb(panel, dismiss, CLICKED, face);
-        lv_timer_create(tick, FRAMES[0].1, face);
+        let timer = lv_timer_create(tick, FRAMES[0].1, face);
+        if !timer.is_null() {
+            lv_obj_add_event_cb(screen, resume_animation, SCREEN_LOADED, timer);
+        }
         match ai_button::install() {
             Ok(()) => {
                 lv_timer_create(read_button, BUTTON_POLL_MS, face);
@@ -352,7 +356,7 @@ unsafe extern "C" fn dismiss(event: Widget) {
     face.dismiss();
 }
 
-unsafe extern "C" fn horizontal_swipe(event: Widget) {
+unsafe extern "C" fn navigate(event: Widget) {
     unsafe {
         let face = &*lv_event_get_user_data(event).cast::<Face>();
         if face.return_screen.get().is_some() {
@@ -362,7 +366,19 @@ unsafe extern "C" fn horizontal_swipe(event: Widget) {
             face.camera.open();
         } else if take_swipe(LEFT) {
             face.breathing.open();
+        } else if take_swipe(DOWN) && lv_screen_active() != face.screen {
+            lv_screen_load(face.screen);
         }
+    }
+}
+
+// The same timer can be waiting for the dashboard's 30-second idle timeout.
+unsafe extern "C" fn resume_animation(event: Widget) {
+    unsafe {
+        let timer = lv_event_get_user_data(event);
+        let face = &*lv_timer_get_user_data(timer).cast::<Face>();
+        lv_timer_set_period(timer, FRAMES[face.frame.get()].1);
+        lv_timer_reset(timer);
     }
 }
 

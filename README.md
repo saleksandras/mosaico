@@ -1,6 +1,6 @@
 # Mosaic
 
-Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. Tap anywhere on the face to open the dashboard. The face returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
+Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. Tap anywhere on the face to open the dashboard. Swipe **down** from the dashboard, Breathing, or camera preview to return directly to the face. The face also returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
 
 While the face is showing, the BMI270 accelerometer lets you interact with it in three ways.
 
@@ -8,7 +8,9 @@ While the face is showing, the BMI270 accelerometer lets you interact with it in
 - **Shake for a dizzy face.** Give Mosaic a quick back-and-forth shake. Its eyes spin and its mouth turns down for about 2.4 seconds after the last shake.
 - **Pick it up for a grin.** Leave Mosaic flat and still on a table for at least 1.2 seconds, then lift it. The eyes widen and the face grins. A very slow, level lift can go unnoticed because Mosaic detects pickup from changes in acceleration or tilt.
 
-Swipe **left** from the face or weather dashboard to open **Breathing**. Rest Mosaic on your chest with the screen facing outward. Breathe out and let it settle for a second. Tracking starts automatically. As the **Motion** number rises, the screen shows **Inhaling** and the face expands. As it falls, the screen shows **Exhaling** and the face relaxes. A sustained change of 3 mg from the recent low or high is enough to switch direction, so an inhale from 0 to 10 mg is visible. When the reading stays steady, the screen shows **No clear movement**.
+Swipe **left** from the face or weather dashboard to open **Breathing**. Rest Mosaic on your chest with the screen facing outward. When **Tap to start** appears, tap anywhere, then breathe out and let the board settle for a second. As the **Motion** number rises, the screen shows **Inhaling** and the face expands. As it falls, the screen shows **Exhaling** and the face relaxes. A sustained change of 3 mg from the recent low or high is enough to switch direction, so an inhale from 0 to 10 mg is visible. When the reading stays steady, the screen shows **No clear movement**.
+
+The speaker says **“Inhaling”** or **“Exhaling”** once when the corresponding label appears, so you can follow a seated session without looking down. Both words play offline. Calibration and unclear readings are silent.
 
 The live number is in milli-g (1 mg = 0.001 g of acceleration). Automatic tracking uses the largest change on any axis from your resting exhale. If the labels run backwards or you change position, tap for guided calibration. Follow the face through one slow inhale and exhale so Mosaic learns the axis and direction for that placement. Swipe **right** to return.
 
