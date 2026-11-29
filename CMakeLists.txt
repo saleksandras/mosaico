@@ -9,7 +9,8 @@ FetchContent_Declare(mosaico_bsp
 FetchContent_MakeAvailable(mosaico_bsp)
 set(EXTRA_COMPONENT_DIRS
     "${mosaico_bsp_SOURCE_DIR}/components/esp-mosaico-bsp"
-    "${mosaico_bsp_SOURCE_DIR}/components/mosaico_module_camera")
+    "${mosaico_bsp_SOURCE_DIR}/components/mosaico_module_camera"
+    "${mosaico_bsp_SOURCE_DIR}/components/mosaico_nand_storage")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(mosaic_hello)

@@ -16,6 +16,10 @@ The live number is in milli-g (1 mg = 0.001 g of acceleration). Automatic tracki
 
 Swipe **right** on the face or weather dashboard to open a full-screen live camera preview. Mosaic checks for the camera module in the **left expansion slot (H2)** each time. If the module is unavailable, the screen explains why. Swipe **left** to close the preview and return to where you started. Power off the board before attaching or removing the camera.
 
+Tap **Capture** to save what you see in the preview as a 480 × 480 JPEG on the board. **Saved photo** confirms the write. Photos survive a restart and work offline. If the NAND storage needs setup, Mosaic offers **Set up** and then **Erase NAND**. Confirming erases every file on that chip. Choose **Cancel** to keep its contents.
+
+Tap **Gallery** on the camera screen to see the newest photo, even with the camera module detached. Swipe left for older photos or right for newer ones, or use **Older** and **Newer**. Tap **Camera** to resume the preview or swipe down to return to the face. If the preview fails to start, tap **Retry** to try again. Files are numbered in `/nand/mosaic-photos/` and storage capacity depends on their compressed sizes.
+
 Hold the physical **AI** button on the face or weather dashboard and speak. The mouth responds to the microphone level. A quick tap briefly shows the listening face without sending a clip. Release the button to send the clip to your Mac and see the transcript beneath the face. Swipe the text to read a longer result. Tap to dismiss it or hold AI again to dictate another phrase. [Set up Whisper on your Mac](WHISPER_SERVER.md).
 
 The dashboard shows the weekday, date, and a 24-hour clock. Mosaic syncs the clock over Wi-Fi and keeps time through a disconnect. After a cold start, it displays dashes until the first time sync. The board plays a 250 ms, 600 Hz tone once at startup.

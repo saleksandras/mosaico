@@ -6,7 +6,6 @@ use core::{
 
 pub(super) const SIDE: usize = 480;
 pub(super) type Failure = &'static CStr;
-const UNAVAILABLE: Failure = c"Camera unavailable.";
 const LOST: Failure = c"Camera stopped responding.";
 const FORMAT: Failure = c"Unsupported camera frame.";
 const CLEANUP: Failure = c"Could not release the camera.";
@@ -29,6 +28,7 @@ unsafe extern "C" {
     fn mosaico_camera_new(defaults: *const c_void, out: *mut Handle) -> c_int;
     fn mosaico_camera_open(camera: Handle) -> c_int;
     fn mosaico_camera_start_stream(camera: Handle) -> c_int;
+    fn mosaico_camera_stop_stream(camera: Handle) -> c_int;
     fn mosaico_camera_get_frame(camera: Handle, out: *mut Frame) -> c_int;
     fn mosaico_camera_return_frame(camera: Handle, frame: *const Frame) -> c_int;
     fn mosaico_camera_del(camera: Handle) -> c_int;
@@ -62,6 +62,7 @@ impl Drop for Pixels {
 pub(super) struct Camera {
     handle: Handle,
     borrowed: Option<Frame>,
+    paused: bool,
 }
 
 impl Camera {
@@ -69,10 +70,18 @@ impl Camera {
         Self {
             handle: ptr::null_mut(),
             borrowed: None,
+            paused: false,
         }
     }
 
     pub fn start(&mut self) -> Result<(), Failure> {
+        // Switching between preview and gallery keeps the probed sensor and
+        // capture buffers. If waking fails, release them and try one fresh open.
+        if core::mem::take(&mut self.paused)
+            && unsafe { mosaico_camera_start_stream(self.handle) } == 0
+        {
+            return Ok(());
+        }
         self.close()?; // Retry any driver cleanup that failed on the previous visit.
         unsafe {
             // NULL selects the BSP defaults: require a valid camera EEPROM on H2,
@@ -80,12 +89,13 @@ impl Camera {
             match mosaico_camera_new(ptr::null(), &mut self.handle) {
                 0 => {}
                 0x105 | 0x107 => return Err(c"No camera detected in the left slot."),
-                _ => return Err(UNAVAILABLE),
+                _ => return Err(c"Could not initialize the camera module."),
             }
-            if mosaico_camera_open(self.handle) != 0
-                || mosaico_camera_start_stream(self.handle) != 0
-            {
-                return Err(UNAVAILABLE);
+            if mosaico_camera_open(self.handle) != 0 {
+                return Err(c"Could not open the camera device.");
+            }
+            if mosaico_camera_start_stream(self.handle) != 0 {
+                return Err(c"Could not start the camera stream.");
             }
         }
         Ok(())
@@ -101,7 +111,17 @@ impl Camera {
         Ok(())
     }
 
+    pub fn pause(&mut self) -> Result<(), Failure> {
+        self.return_frame()?;
+        if unsafe { mosaico_camera_stop_stream(self.handle) } != 0 {
+            return Err(c"Could not pause the camera.");
+        }
+        self.paused = true;
+        Ok(())
+    }
+
     pub fn close(&mut self) -> Result<(), Failure> {
+        self.paused = false;
         self.return_frame()?;
         if !self.handle.is_null() {
             // del stops streaming, frees capture buffers and releases the slot.
@@ -208,6 +228,73 @@ fn render<const N: usize>(
 mod tests {
     use super::*;
     use core::mem::MaybeUninit;
+
+    // Host-side driver for the gallery pause/resume regression. A second open
+    // while browsing must not be necessary, even if storage used the bus.
+    mod lifecycle {
+        use super::*;
+        use std::cell::{Cell, RefCell};
+
+        std::thread_local! {
+            static CALLS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+            static FAIL_START: Cell<bool> = const { Cell::new(false) };
+        }
+
+        fn called(name: &'static str) -> c_int {
+            CALLS.with_borrow_mut(|calls| calls.push(name));
+            0
+        }
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn mosaico_camera_new(_: *const c_void, out: *mut Handle) -> c_int {
+            unsafe { out.write(NonNull::<u8>::dangling().as_ptr().cast()) };
+            called("probe")
+        }
+        #[unsafe(no_mangle)]
+        extern "C" fn mosaico_camera_open(_: Handle) -> c_int {
+            called("open")
+        }
+        #[unsafe(no_mangle)]
+        extern "C" fn mosaico_camera_start_stream(_: Handle) -> c_int {
+            called("start");
+            if FAIL_START.replace(false) { -1 } else { 0 }
+        }
+        #[unsafe(no_mangle)]
+        extern "C" fn mosaico_camera_stop_stream(_: Handle) -> c_int {
+            called("stop")
+        }
+        #[unsafe(no_mangle)]
+        extern "C" fn mosaico_camera_return_frame(_: Handle, _: *const Frame) -> c_int {
+            called("return")
+        }
+        #[unsafe(no_mangle)]
+        extern "C" fn mosaico_camera_del(_: Handle) -> c_int {
+            called("release")
+        }
+
+        #[test]
+        fn gallery_resumes_existing_camera_and_reopens_once_if_wake_fails() {
+            let mut camera = Camera::new();
+            camera.start().unwrap();
+            camera.borrowed = Some(Frame::default());
+            camera.pause().unwrap();
+            camera.start().unwrap();
+            assert_eq!(
+                CALLS.take(),
+                ["probe", "open", "start", "return", "stop", "start"]
+            );
+
+            camera.pause().unwrap();
+            FAIL_START.set(true);
+            camera.start().unwrap();
+            camera.close().unwrap();
+            assert_eq!(
+                CALLS.take(),
+                [
+                    "stop", "start", "release", "probe", "open", "start", "release"
+                ]
+            );
+        }
+    }
 
     #[test]
     fn centered_rotated_uyvy_preview_honors_stride_and_pair_order() {

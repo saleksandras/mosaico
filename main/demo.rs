@@ -12,6 +12,8 @@ mod dashboard;
 mod face;
 mod lvgl;
 mod motion;
+mod photo_jpeg;
+mod photo_store;
 mod server_settings;
 mod voice;
 mod weather;

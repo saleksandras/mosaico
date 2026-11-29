@@ -522,6 +522,14 @@ dependencies:
     source:
       type: idf
     version: 6.2.0
+  joltwallet/littlefs:
+    dependencies:
+    - name: idf
+      version: '>=5.0'
+    source:
+      path: build/_deps/mosaico_bsp-src/components/joltwallet__littlefs
+      type: local
+    version: 1.23.0
   lvgl/lvgl:
     component_hash: 184e532558c1c45fefed631f3e235423d22582aafb4630f3e8885c35281a49ae
     dependencies: []
@@ -554,8 +562,9 @@ direct_dependencies:
 - espressif/esp_video
 - espressif/spi_nand_flash
 - idf
+- joltwallet/littlefs
 - lvgl/lvgl
 - mosaico_module_mgr
-manifest_hash: 79f93e277bbedf82e1b4070b3d642071641c1eb6453a1bbe8d5bfc9e11d7f506
+manifest_hash: 146d804844d9d9d5c6a2ad49f30ab39fc47d015b4ee625fdc261f25910a73bfb
 target: esp32s31
 version: 3.0.0
