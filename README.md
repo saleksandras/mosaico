@@ -1,6 +1,6 @@
 # Mosaic
 
-Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. Tap anywhere on the face to open the dashboard. Swipe **down** from the dashboard, Breathing, or camera preview to return directly to the face. The face also returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
+Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. **Double-tap** the same spot on the face to give it a coffee. It raises a steaming mug, closes its eyes for a sip, and smiles as it lowers the cup. **Tap once** to open the dashboard. Swipe **down** from the dashboard, Breathing, or camera preview to return directly to the face. The face also returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
 
 While the face is showing, the BMI270 accelerometer lets you interact with it in three ways.
 

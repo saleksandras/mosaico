@@ -1,6 +1,8 @@
 // LVGL 9.5 ABI (dependencies.lock). Called with the display lock held.
 use crate::dashboard::Widget;
 use core::ffi::{c_char, c_uint};
+pub(super) const PRESSED: c_uint = 1;
+pub(super) const PRESS_LOST: c_uint = 3;
 pub(super) const CLICKED: c_uint = 10;
 pub(super) const GESTURE: c_uint = 16;
 pub(super) const DRAW_MAIN_END: c_uint = 30;
@@ -11,6 +13,12 @@ pub(super) const RIGHT: c_uint = 2;
 pub(super) const DOWN: c_uint = 8;
 pub(super) const SCROLLABLE: c_uint = 1 << 4;
 pub(super) type Callback = unsafe extern "C" fn(Widget);
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(super) struct Point {
+    pub x: i32,
+    pub y: i32,
+}
 unsafe extern "C" {
     pub fn lv_obj_create(parent: Widget) -> Widget;
     pub fn lv_obj_remove_flag(obj: Widget, flags: c_uint);
@@ -24,7 +32,8 @@ unsafe extern "C" {
     pub fn lv_label_create(parent: Widget) -> Widget;
     pub fn lv_label_set_text(label: Widget, text: *const c_char);
     pub fn lv_obj_center(obj: Widget);
-    fn lv_indev_active() -> Widget;
+    pub fn lv_indev_active() -> Widget;
+    pub fn lv_indev_get_point(indev: Widget, point: *mut Point);
     fn lv_indev_get_gesture_dir(indev: Widget) -> c_uint;
     fn lv_indev_wait_release(indev: Widget);
 }

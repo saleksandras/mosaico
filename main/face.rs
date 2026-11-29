@@ -16,7 +16,10 @@ use core::{
 };
 
 const IDLE_MS: u32 = 30_000;
-const BUTTON_POLL_MS: u32 = 40;
+const INPUT_POLL_MS: u32 = 40;
+const DOUBLE_TAP_MS: u32 = 350;
+const TAP_RADIUS_PX: i32 = 36;
+const COFFEE_MS: u32 = 2_200;
 const SHORT_TAP_POSE_MS: u32 = 800;
 const BLACK: u32 = 0x000000;
 const WHITE: u32 = 0xffffff;
@@ -70,6 +73,24 @@ const MOUTH: Area = Area {
     x2: 295,
     y2: 324,
 };
+const FACE_AND_CUP: Area = Area {
+    y2: 430,
+    ..FEATURES
+};
+
+#[derive(Clone, Copy)]
+struct Tap {
+    at: u32,
+    point: Point,
+}
+
+impl Tap {
+    fn pairs_with(self, next: Tap) -> bool {
+        let dx = self.point.x - next.point.x;
+        let dy = self.point.y - next.point.y;
+        next.at.wrapping_sub(self.at) <= DOUBLE_TAP_MS && dx * dx + dy * dy <= TAP_RADIUS_PX.pow(2)
+    }
+}
 
 unsafe extern "C" {
     fn printf(format: *const c_char, ...) -> c_int;
@@ -122,6 +143,9 @@ struct Face {
     session: RefCell<Option<Arc<Session>>>,
     wave: Cell<Option<[u32; 5]>>,
     press_started: Cell<u32>,
+    touch_started: Cell<Option<u32>>,
+    pending_tap: Cell<Option<Tap>>,
+    coffee_started: Cell<Option<u32>>,
 }
 
 // Called once under the display lock. Both screens and the callbacks live for
@@ -167,10 +191,16 @@ pub(super) unsafe fn install(home_tile: Widget) {
             session: RefCell::new(None),
             wave: Cell::new(None),
             press_started: Cell::new(0),
+            touch_started: Cell::new(None),
+            pending_tap: Cell::new(None),
+            coffee_started: Cell::new(None),
         }))
         .cast();
         lv_obj_add_event_cb(screen, draw, DRAW_MAIN_END, face);
-        lv_obj_add_event_cb(screen, dismiss, CLICKED, face);
+        lv_obj_add_event_cb(screen, touch_down, PRESSED, face);
+        lv_obj_add_event_cb(screen, cancel_tap, PRESS_LOST, face);
+        lv_obj_add_event_cb(screen, tap_face, CLICKED, face);
+        lv_obj_add_event_cb(screen, leave_face, SCREEN_UNLOAD_START, face);
         lv_obj_add_event_cb(screen, navigate, GESTURE, face);
         // The tileview scrolls up to Settings. Home handles left, right, and down.
         const SCROLL_CHAIN_HOR: u32 = 1 << 8;
@@ -182,14 +212,10 @@ pub(super) unsafe fn install(home_tile: Widget) {
         if !timer.is_null() {
             lv_obj_add_event_cb(screen, resume_animation, SCREEN_LOADED, timer);
         }
-        match ai_button::install() {
-            Ok(()) => {
-                lv_timer_create(read_button, BUTTON_POLL_MS, face);
-            }
-            Err(status) => {
-                printf(c"mosaic: AI button setup failed (%d)\n".as_ptr(), status);
-            }
+        if let Err(status) = ai_button::install() {
+            printf(c"mosaic: AI button setup failed (%d)\n".as_ptr(), status);
         }
+        lv_timer_create(poll_inputs, INPUT_POLL_MS, face);
         lv_screen_load(screen);
         if xTaskCreatePinnedToCore(
             read_motion,
@@ -267,6 +293,36 @@ extern "C" fn read_motion(arg: Widget) {
 }
 
 impl Face {
+    fn cancel_tap(&self) {
+        self.touch_started.set(None);
+        self.pending_tap.set(None);
+    }
+
+    fn clear_touch(&self) {
+        self.cancel_tap();
+        if self.coffee_started.take().is_some() {
+            unsafe { lv_obj_invalidate_area(self.screen, &FACE_AND_CUP) };
+        }
+    }
+
+    fn update_touch(&self, now: u32) {
+        if self.touch_started.get().is_none()
+            && self
+                .pending_tap
+                .get()
+                .is_some_and(|tap| now.wrapping_sub(tap.at) > DOUBLE_TAP_MS)
+        {
+            self.dismiss();
+            return;
+        }
+        if let Some(start) = self.coffee_started.get() {
+            if now.wrapping_sub(start) >= COFFEE_MS {
+                self.coffee_started.set(None);
+            }
+            unsafe { lv_obj_invalidate_area(self.screen, &FACE_AND_CUP) };
+        }
+    }
+
     fn message(&self, text: &CStr) {
         unsafe {
             lv_label_set_text(self.message, text.as_ptr());
@@ -297,6 +353,7 @@ impl Face {
             return;
         }
         if self.return_screen.get().is_none() {
+            self.clear_touch();
             self.return_screen.set(Some(active));
             if self.pose.replace(Pose::default()) != Pose::default() {
                 unsafe { lv_obj_invalidate_area(self.screen, &FEATURES) };
@@ -334,6 +391,7 @@ impl Face {
     }
 
     fn dismiss(&self) {
+        self.clear_touch();
         if let Some(session) = self.session.take() {
             session.cancel();
         }
@@ -349,6 +407,47 @@ impl Face {
     }
 }
 
+unsafe extern "C" fn touch_down(event: Widget) {
+    let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
+    face.touch_started.set(Some(unsafe { lv_tick_get() }));
+}
+
+unsafe extern "C" fn cancel_tap(event: Widget) {
+    unsafe { &*lv_event_get_user_data(event).cast::<Face>() }.cancel_tap();
+}
+
+unsafe extern "C" fn tap_face(event: Widget) {
+    unsafe {
+        let face = &*lv_event_get_user_data(event).cast::<Face>();
+        let now = lv_tick_get();
+        let pressed = face.touch_started.take();
+        if face.return_screen.get().is_some() {
+            face.dismiss();
+            return;
+        }
+        let Some(pressed) = pressed else { return };
+        if now.wrapping_sub(pressed) > DOUBLE_TAP_MS {
+            face.dismiss();
+            return;
+        }
+        let mut point = Point::default();
+        lv_indev_get_point(lv_indev_active(), &mut point);
+        let tap = Tap { at: now, point };
+        match face.pending_tap.take() {
+            None => face.pending_tap.set(Some(tap)),
+            Some(first) if first.pairs_with(tap) => {
+                face.coffee_started.set(Some(now));
+                lv_obj_invalidate_area(face.screen, &FACE_AND_CUP);
+            }
+            Some(_) => face.dismiss(),
+        }
+    }
+}
+
+unsafe extern "C" fn leave_face(event: Widget) {
+    unsafe { &*lv_event_get_user_data(event).cast::<Face>() }.clear_touch();
+}
+
 unsafe extern "C" fn dismiss(event: Widget) {
     let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
     face.dismiss();
@@ -360,6 +459,7 @@ unsafe extern "C" fn navigate(event: Widget) {
         if face.return_screen.get().is_some() {
             return;
         }
+        face.cancel_tap();
         if take_swipe(RIGHT) {
             face.camera.open();
         } else if take_swipe(LEFT) {
@@ -380,7 +480,7 @@ unsafe extern "C" fn resume_animation(event: Widget) {
     }
 }
 
-unsafe extern "C" fn read_button(timer: Widget) {
+unsafe extern "C" fn poll_inputs(timer: Widget) {
     let face = unsafe { &*lv_timer_get_user_data(timer).cast::<Face>() };
     let input = ai_button::read();
     // The worker only publishes audio levels and its result. All widgets stay on the LVGL task.
@@ -418,6 +518,7 @@ unsafe extern "C" fn read_button(timer: Widget) {
             face.dismiss();
         }
     }
+    face.update_touch(unsafe { lv_tick_get() });
 }
 
 unsafe extern "C" fn tick(timer: Widget) {
@@ -531,6 +632,39 @@ fn draw_glasses(layer: Widget) {
     }
 }
 
+fn draw_coffee(layer: Widget, elapsed: u32, gaze: i32) {
+    // Lift the mug to the mouth, pause for a sip, then lower it again.
+    let lift = elapsed.min(COFFEE_MS.saturating_sub(elapsed)).min(480) as i32;
+    let x = 308 - 68 * lift / 480;
+    let rim = 356 - 62 * lift / 480;
+    if lift == 480 {
+        for cx in [160, 320] {
+            smile(layer, cx, 197, -12);
+        }
+        capsule(layer, 240, 290, 18, 14);
+    } else {
+        for cx in [160, 320] {
+            capsule(layer, cx + gaze, 204, 54, 56);
+        }
+        smile(layer, 240, 302, 24);
+    }
+
+    unsafe {
+        dashboard_round_rect(layer, x + 28, rim + 9, 39, 31, 14, WHITE);
+        dashboard_round_rect(layer, x + 34, rim + 15, 26, 19, 9, BLACK);
+        dashboard_round_rect(layer, x - 41, rim, 82, 54, 16, WHITE);
+        dashboard_round_rect(layer, x - 34, rim + 5, 68, 8, 4, BLACK);
+        for (offset, phase) in [(-14, 0), (8, 220)] {
+            let drift = ((elapsed + phase) % 640) as i32;
+            let bend = (drift - 320).abs() / 40 - 4;
+            let y = rim - 9 - drift / 95;
+            let sx = x + offset;
+            dashboard_stroke(layer, sx, y, sx + bend, y - 9, 3, WHITE);
+            dashboard_stroke(layer, sx + bend, y - 9, sx - 2, y - 18, 3, WHITE);
+        }
+    }
+}
+
 unsafe extern "C" fn draw(event: Widget) {
     let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
     let layer = unsafe { lv_event_get_layer(event) };
@@ -541,6 +675,14 @@ unsafe extern "C" fn draw(event: Widget) {
     } else {
         Pose::default()
     };
+    if let Some(start) = face.coffee_started.get() {
+        draw_coffee(
+            layer,
+            unsafe { lv_tick_get() }.wrapping_sub(start).min(COFFEE_MS),
+            pose.gaze_x,
+        );
+        return;
+    }
     let expression = match (face.wave.get(), pose.reaction) {
         (Some(wave), _) => Listening(wave),
         (_, Reaction::Dizzy(phase)) => Dizzy(phase),
@@ -577,5 +719,23 @@ unsafe extern "C" fn draw(event: Widget) {
         Curious => smile(layer, 249, 292, 11),
         Greeting => smile(layer, 240, 302, 31),
         _ => smile(layer, 240, 299, 17),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coffee_requires_two_quick_taps_near_each_other_even_when_the_clock_wraps() {
+        let at = u32::MAX - 100;
+        let tap = |ms, x, y| Tap {
+            at: at.wrapping_add(ms),
+            point: Point { x, y },
+        };
+        let first = tap(0, 240, 240);
+        assert!(first.pairs_with(tap(DOUBLE_TAP_MS, 258, 260)));
+        assert!(!first.pairs_with(tap(DOUBLE_TAP_MS + 1, 240, 240)));
+        assert!(!first.pairs_with(tap(180, 270, 270)));
     }
 }
