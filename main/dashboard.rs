@@ -1,4 +1,7 @@
-use crate::weather::{self, Forecast, Symbol};
+use crate::{
+    lvgl::{self, Callback},
+    weather::{self, Forecast, Symbol},
+};
 use alloc::{boxed::Box, ffi::CString, format, vec};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
@@ -10,6 +13,7 @@ const MUTED: u32 = 0xcbbcaf;
 const REFRESH_SECS: i64 = 15 * 60;
 const MAX_AGE_SECS: i64 = 30 * 60;
 const RETRY_SECS: i64 = 60;
+const SWIPE_HINT_MS: u32 = 10_000;
 
 #[repr(C)]
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
@@ -21,6 +25,17 @@ struct Clock {
 }
 
 unsafe extern "C" {
+    fn lv_obj_get_screen(obj: Widget) -> Widget;
+    fn lv_obj_get_parent(obj: Widget) -> Widget;
+    fn lv_tileview_get_tile_active(tileview: Widget) -> Widget;
+    fn lv_event_get_code(event: Widget) -> u32;
+    fn lv_obj_remove_event_cb(obj: Widget, callback: Callback) -> u32;
+    fn lv_obj_delete_delayed(obj: Widget, delay_ms: u32);
+    fn nvs_open(namespace: *const c_char, mode: c_int, handle: *mut u32) -> c_int;
+    fn nvs_get_u8(handle: u32, key: *const c_char, value: *mut u8) -> c_int;
+    fn nvs_set_u8(handle: u32, key: *const c_char, value: u8) -> c_int;
+    fn nvs_commit(handle: u32) -> c_int;
+    fn nvs_close(handle: u32);
     pub(crate) fn dashboard_style_home(tile: Widget, background: u32, foreground: u32);
     fn dashboard_load_fonts(data: *const u8, len: usize);
     pub(crate) fn dashboard_group(
@@ -77,6 +92,66 @@ fn text(label: Widget, value: &CStr) {
     unsafe { lv_label_set_text(label, value.as_ptr()) }
 }
 
+fn first_dashboard_visit() -> bool {
+    let key = c"swipe_hint_seen".as_ptr();
+    let mut handle = 0;
+    let mut seen = 0;
+    unsafe {
+        if nvs_open(c"mosaic_ui".as_ptr(), 1, &mut handle) != 0 {
+            return true;
+        }
+        let first = nvs_get_u8(handle, key, &mut seen) != 0 || seen == 0;
+        if first && nvs_set_u8(handle, key, 1) == 0 {
+            nvs_commit(handle);
+        }
+        nvs_close(handle);
+        first
+    }
+}
+
+unsafe extern "C" fn show_swipe_hint(event: Widget) {
+    unsafe {
+        let tile = lvgl::lv_event_get_user_data(event);
+        let screen = lv_obj_get_screen(tile);
+        lv_obj_remove_event_cb(screen, show_swipe_hint);
+        if !first_dashboard_visit() {
+            return;
+        }
+        let hint = dashboard_label(tile, 180, 438, 268, 14, MUTED, true);
+        text(hint, c"Swipe up for Settings or down for face");
+        lvgl::lv_obj_add_event_cb(screen, hide_swipe_hint, lvgl::SCREEN_UNLOAD_START, hint);
+        lvgl::lv_obj_add_event_cb(
+            lv_obj_get_parent(tile),
+            hide_swipe_hint,
+            lvgl::VALUE_CHANGED,
+            hint,
+        );
+        lvgl::lv_obj_add_event_cb(hint, detach_swipe_hint, lvgl::DELETE, tile);
+        lv_obj_delete_delayed(hint, SWIPE_HINT_MS);
+    }
+}
+
+unsafe extern "C" fn hide_swipe_hint(event: Widget) {
+    unsafe {
+        let hint = lvgl::lv_event_get_user_data(event);
+        if lv_event_get_code(event) == lvgl::VALUE_CHANGED {
+            let tile = lv_obj_get_parent(hint);
+            if lv_tileview_get_tile_active(lv_obj_get_parent(tile)) == tile {
+                return;
+            }
+        }
+        dashboard_set_visible(hint, false);
+    }
+}
+
+unsafe extern "C" fn detach_swipe_hint(event: Widget) {
+    unsafe {
+        let tile = lvgl::lv_event_get_user_data(event);
+        lv_obj_remove_event_cb(lv_obj_get_screen(tile), hide_swipe_hint);
+        lv_obj_remove_event_cb(lv_obj_get_parent(tile), hide_swipe_hint);
+    }
+}
+
 struct Home {
     calendar: *mut crate::calendar::ui::Calendar,
     date: Widget,
@@ -121,10 +196,14 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         text(location, &location_text);
         let credit = dashboard_label(panel, 32, 161, 180, 14, MUTED, false);
         text(credit, c"Open-Meteo");
-        let hint = dashboard_label(tile, 180, 438, 268, 14, MUTED, true);
-        text(hint, c"Swipe up for Settings or down for face");
         let calendar = crate::calendar::ui::install(tile);
         crate::face::install(tile);
+        lvgl::lv_obj_add_event_cb(
+            lv_obj_get_screen(tile),
+            show_swipe_hint,
+            lvgl::SCREEN_LOADED,
+            tile,
+        );
         Box::into_raw(Box::new(Home {
             calendar,
             date,
