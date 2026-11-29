@@ -78,6 +78,7 @@ fn text(label: Widget, value: &CStr) {
 }
 
 struct Home {
+    calendar: *mut crate::calendar::ui::Calendar,
     date: Widget,
     clock: Widget,
     panel: Widget,
@@ -106,7 +107,7 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         dashboard_style_home(tile, BACKGROUND, CREAM);
         dashboard_load_fonts(DIGITS.as_ptr(), DIGITS.len());
         let date = dashboard_label(tile, 30, 40, 365, 32, CREAM, false);
-        let clock = dashboard_label(tile, 24, 90, 442, 162, CREAM, false);
+        let clock = dashboard_label(tile, 24, 72, 442, 162, CREAM, false);
         text(date, c"Waiting for time");
         text(clock, c"--#e25a42 :--#");
         let panel = dashboard_group(tile, 0, 277, 480, 188);
@@ -122,8 +123,10 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         text(credit, c"Open-Meteo");
         let hint = dashboard_label(tile, 180, 438, 268, 14, MUTED, true);
         text(hint, c"Swipe up for Settings or down for face");
+        let calendar = crate::calendar::ui::install(tile);
         crate::face::install(tile);
         Box::into_raw(Box::new(Home {
+            calendar,
             date,
             clock,
             panel,
@@ -199,7 +202,9 @@ unsafe extern "C" fn mosaic_home_tick(model: *mut Home) {
     let mut t = Clock::default();
     let clock = unsafe { dashboard_clock_read(&mut t) }.then_some(t);
     home.update_clock(clock);
-    if !unsafe { wifi_station_is_connected() } || clock.is_none() {
+    let online = unsafe { wifi_station_is_connected() };
+    unsafe { (*home.calendar).tick(online, clock.is_some()) };
+    if !online || clock.is_none() {
         home.show(None);
         home.next_fetch = 0;
         home.discard_fetch = home.fetching;

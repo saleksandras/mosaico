@@ -89,7 +89,7 @@ struct Form {
     hint: Widget,
 }
 
-unsafe fn button(parent: Widget, x: i32, y: i32, w: i32, title: &CStr) -> Widget {
+pub(super) unsafe fn button(parent: Widget, x: i32, y: i32, w: i32, title: &CStr) -> Widget {
     unsafe {
         let btn = lv_button_create(parent);
         lv_obj_set_pos(btn, x, y);

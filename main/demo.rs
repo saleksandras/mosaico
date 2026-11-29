@@ -5,6 +5,7 @@ mod ai_button;
 mod audio;
 mod breathing;
 mod breathing_screen;
+mod calendar;
 mod camera;
 mod camera_screen;
 mod dashboard;

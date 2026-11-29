@@ -20,6 +20,8 @@ Hold the physical **AI** button on the face or weather dashboard and speak. The 
 
 The dashboard shows the weekday, date, and a 24-hour clock. Mosaic syncs the clock over Wi-Fi and keeps time through a disconnect. After a cold start, it displays dashes until the first time sync. The board plays a 250 ms, 600 Hz tone once at startup.
 
+Connect a Google calendar in **Settings → Calendar** to see your current or next event beneath the clock. Tap the event row to open **Today**, a combined agenda for your connected calendars. [Set up Google Calendar on Mosaic](GOOGLE_CALENDAR.md).
+
 When online, Mosaic fetches the outdoor temperature in °C, a condition icon, and today's high and low from [Open-Meteo](https://open-meteo.com/). It refreshes every 15 minutes. Disconnecting hides the entire weather panel and shows a crossed Wi-Fi icon in the top-right corner. The forecast and clock default to Vilnius, Lithuania. To use another location, change the city label, forecast coordinates and time zone, and clock time-zone rule in `main/weather.rs`.
 
 Swipe up from Home to open **Settings**. Tap **Wi-Fi** to scan nearby networks, choose one, and enter its password if prompted. The picker has a **Back** button to return to Settings. Swipe down from Settings to return home.

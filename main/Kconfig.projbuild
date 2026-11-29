@@ -1,0 +1,5 @@
+# Calendar pairing displays a QR code on the board, including on upgrades.
+config MOSAIC_CALENDAR_QR
+    bool
+    default y
+    select LV_USE_QRCODE
