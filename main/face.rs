@@ -18,10 +18,8 @@ use core::{
 const IDLE_MS: u32 = 30_000;
 const BUTTON_POLL_MS: u32 = 40;
 const SHORT_TAP_POSE_MS: u32 = 800;
-const BACKGROUND: u32 = 0x160f1b;
-const LIGHT: u32 = 0xedf7ff;
-// Draw the dim outer edge first, then the lavender rim and the bright core.
-const GLOW: [(i32, u32); 3] = [(5, 0x2c2841), (2, 0x797eaf), (0, LIGHT)];
+const BLACK: u32 = 0x000000;
+const WHITE: u32 = 0xffffff;
 
 #[derive(Clone, Copy)]
 enum Expression {
@@ -55,7 +53,7 @@ struct Area {
     y2: i32,
 }
 
-// Bounds of every pose, including the glow, on the fixed 480 × 480 screen.
+// Bounds of the animated features on the fixed 480 × 480 screen.
 const FEATURES: Area = Area {
     x1: 96,
     y1: 136,
@@ -132,7 +130,7 @@ pub(super) unsafe fn install(home_tile: Widget) {
     unsafe {
         let screen = lv_obj_create(ptr::null_mut());
         lv_obj_remove_flag(screen, SCROLLABLE);
-        dashboard_style_home(screen, BACKGROUND, LIGHT);
+        dashboard_style_home(screen, BLACK, WHITE);
         let dashboard = lv_obj_get_screen(home_tile);
         let pages = lv_obj_get_parent(home_tile);
         // board_show creates the Home and Settings tiles in this order before installing the dashboard.
@@ -452,21 +450,25 @@ unsafe extern "C" fn tick(timer: Widget) {
 }
 
 pub(super) fn capsule(layer: Widget, cx: i32, cy: i32, width: i32, height: i32) {
-    for (edge, color) in GLOW {
-        let w = width + 2 * edge;
-        let h = height + 2 * edge;
-        unsafe { dashboard_round_rect(layer, cx - w / 2, cy - h / 2, w, h, w.min(h) / 2, color) }
+    unsafe {
+        dashboard_round_rect(
+            layer,
+            cx - width / 2,
+            cy - height / 2,
+            width,
+            height,
+            width.min(height) / 2,
+            WHITE,
+        );
     }
 }
 
 pub(super) fn smile(layer: Widget, cx: i32, bottom: i32, depth: i32) {
     let point = |i: i32| (cx + i * 10, bottom - depth * i * i / 16);
-    for (edge, color) in GLOW {
-        for i in -4..4 {
-            let (x1, y1) = point(i);
-            let (x2, y2) = point(i + 1);
-            unsafe { dashboard_stroke(layer, x1, y1, x2, y2, 10 + 2 * edge, color) }
-        }
+    for i in -4..4 {
+        let (x1, y1) = point(i);
+        let (x2, y2) = point(i + 1);
+        unsafe { dashboard_stroke(layer, x1, y1, x2, y2, 10, WHITE) }
     }
 }
 
@@ -483,15 +485,57 @@ fn dizzy_eyes(layer: Widget, phase: u8) {
     ];
     for (cx, phase_offset) in [(160, 0), (320, 4)] {
         capsule(layer, cx, 202, 64, 64);
-        unsafe { dashboard_round_rect(layer, cx - 24, 178, 48, 48, 24, BACKGROUND) };
+        unsafe { dashboard_round_rect(layer, cx - 24, 178, 48, 48, 24, BLACK) };
         let (dx, dy) = ORBIT[(phase as usize + phase_offset) % 8];
         capsule(layer, cx + dx, 202 + dy, 10, 10);
+    }
+}
+
+fn draw_beanie(layer: Widget) {
+    const CROWN: [(i32, i32); 7] = [
+        (0, 38),
+        (28, 40),
+        (53, 47),
+        (75, 59),
+        (92, 75),
+        (103, 93),
+        (108, 112),
+    ];
+    capsule(layer, 240, 27, 28, 28);
+    unsafe {
+        for side in [-1, 1] {
+            for pair in CROWN.windows(2) {
+                let (x1, y1) = pair[0];
+                let (x2, y2) = pair[1];
+                dashboard_stroke(layer, 240 + side * x1, y1, 240 + side * x2, y2, 6, WHITE);
+            }
+        }
+        // A folded cuff with short ribs across the knit.
+        dashboard_round_rect(layer, 121, 103, 238, 30, 10, WHITE);
+        for x in (140..=340).step_by(20) {
+            dashboard_stroke(layer, x, 111, x, 125, 4, BLACK);
+        }
+    }
+}
+
+fn draw_glasses(layer: Widget) {
+    unsafe {
+        dashboard_stroke(layer, 66, 167, 90, 181, 6, WHITE);
+        dashboard_stroke(layer, 390, 181, 414, 167, 6, WHITE);
+        dashboard_stroke(layer, 230, 185, 240, 181, 6, WHITE);
+        dashboard_stroke(layer, 240, 181, 250, 185, 6, WHITE);
+        for cx in [160, 320] {
+            dashboard_round_rect(layer, cx - 74, 143, 148, 116, 36, WHITE);
+            dashboard_round_rect(layer, cx - 68, 149, 136, 104, 30, BLACK);
+        }
     }
 }
 
 unsafe extern "C" fn draw(event: Widget) {
     let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
     let layer = unsafe { lv_event_get_layer(event) };
+    draw_beanie(layer);
+    draw_glasses(layer);
     let pose = if face.return_screen.get().is_none() {
         face.pose.get()
     } else {
@@ -528,7 +572,7 @@ unsafe extern "C" fn draw(event: Widget) {
         }
         Surprised => {
             capsule(layer, 240, 294, 28, 34);
-            unsafe { dashboard_round_rect(layer, 234, 285, 12, 18, 6, BACKGROUND) };
+            unsafe { dashboard_round_rect(layer, 234, 285, 12, 18, 6, BLACK) };
         }
         Curious => smile(layer, 249, 292, 11),
         Greeting => smile(layer, 240, 302, 31),
