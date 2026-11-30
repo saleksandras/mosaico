@@ -139,6 +139,7 @@ struct Face {
     pose: Cell<Pose>,
     panel: Widget,
     message: Widget,
+    flight_slot: Widget,
     return_screen: Cell<Option<Widget>>,
     session: RefCell<Option<Arc<Session>>>,
     wave: Cell<Option<[u32; 5]>>,
@@ -150,7 +151,7 @@ struct Face {
 
 // Called once under the display lock. Both screens and the callbacks live for
 // the life of the display, independently of the weather worker.
-pub(super) unsafe fn install(home_tile: Widget) {
+pub(super) unsafe fn install(home_tile: Widget) -> Widget {
     unsafe {
         let screen = lv_obj_create(ptr::null_mut());
         lv_obj_remove_flag(screen, SCROLLABLE);
@@ -160,6 +161,7 @@ pub(super) unsafe fn install(home_tile: Widget) {
         // board_show creates the Home and Settings tiles in this order before installing the dashboard.
         server_settings::install(lv_obj_get_child(pages, 1), dashboard);
 
+        let flight_slot = crate::dashboard::dashboard_group(screen, 22, 432, 436, 46);
         let panel = lv_obj_create(screen);
         lv_obj_remove_style_all(panel);
         lv_obj_set_pos(panel, 28, 332);
@@ -187,6 +189,7 @@ pub(super) unsafe fn install(home_tile: Widget) {
             pose: Cell::new(Pose::default()),
             panel,
             message,
+            flight_slot,
             return_screen: Cell::new(None),
             session: RefCell::new(None),
             wave: Cell::new(None),
@@ -230,6 +233,7 @@ pub(super) unsafe fn install(home_tile: Widget) {
             printf(c"mosaic: could not start face motion\n".as_ptr());
             (*face.cast::<Face>()).breathing.unavailable();
         }
+        flight_slot
     }
 }
 
@@ -328,6 +332,7 @@ impl Face {
             lv_label_set_text(self.message, text.as_ptr());
             lv_obj_scroll_to_y(self.panel, 0, 0);
             crate::dashboard::dashboard_set_visible(self.panel, true);
+            crate::dashboard::dashboard_set_visible(self.flight_slot, false);
         }
     }
 
@@ -398,6 +403,7 @@ impl Face {
         self.set_wave(None);
         unsafe {
             crate::dashboard::dashboard_set_visible(self.panel, false);
+            crate::dashboard::dashboard_set_visible(self.flight_slot, true);
             lv_display_trigger_activity(ptr::null_mut());
             let target = self.return_screen.take().unwrap_or(self.dashboard);
             if target != lv_screen_active() {

@@ -28,6 +28,22 @@ Connect a Google calendar in **Settings → Calendar** to see your current or ne
 
 When online, Mosaic fetches the outdoor temperature in °C, a condition icon, and today's high and low from [Open-Meteo](https://open-meteo.com/). It refreshes every 15 minutes. Disconnecting hides the entire weather panel and shows a crossed Wi-Fi icon in the top-right corner. The forecast and clock default to Vilnius, Lithuania. To use another location, change the city label, forecast coordinates and time zone, and clock time-zone rule in `main/weather.rs`.
 
+### Nearby planes
+
+Connect Mosaic to Wi-Fi and open **Settings → Nearby planes → Set location and radius**. Scan the QR code from a phone on the same Wi-Fi. Enter the device’s latitude and longitude in decimal degrees and a radius from 1 to 25 km (default 5 km). **Preview bounds** shows the four OpenSky parameters for those coordinates without saving or calling OpenSky. Tap **Save settings**, then **Enable checks** on Mosaic. The board keeps your coordinates, radius, and enabled setting across restarts and upgrades.
+
+For example, central Vilnius at **54.6872, 25.2797** with a **5 km** radius produces the following search rectangle.
+
+| `lamin` (south) | `lomin` (west) | `lamax` (north) | `lomax` (east) |
+| ---: | ---: | ---: | ---: |
+| 54.6422 | 25.2019 | 54.7322 | 25.3575 |
+
+Mosaic requests state vectors inside the rectangle and checks the actual horizontal distance before showing an airborne aircraft. The face shows its callsign (or ICAO24 address) and distance. Tap to see its category and altitude in metres when available. OpenSky state vectors omit the exact aircraft model and live departure and destination airports. Multiple matches rotate every four seconds. The weather panel returns once all positions expire after 40 seconds, the area clears, or a request fails. [OpenSky state vector fields](https://openskynetwork.github.io/opensky-api/rest.html#all-state-vectors)
+
+Checks start immediately when enabled and online, then run every **120 seconds** when quiet and **30 seconds** after a nearby detection. Mosaic uses anonymous OpenSky access. The quota is **400 credits per day per IP**, and a small rectangle costs one credit per request. At two-minute intervals, 400 checks cover roughly **13 hours 20 minutes**. Nearby traffic or other devices sharing the IP can use the quota sooner. Mosaic pauses on a rate limit and retries after the delay OpenSky returns. [OpenSky API credits](https://openskynetwork.github.io/opensky-api/rest.html#api-credits)
+
+### Wi-Fi
+
 Swipe up from Home to open **Settings**. Tap **Wi-Fi** to scan nearby networks, choose one, and enter its password if prompted. The picker has a **Back** button to return to Settings. Swipe down from Settings to return home.
 
 Mosaic remembers the last network that gave it an IP address and tries to reconnect in the background at startup. If that network is out of range, open **Settings → Wi-Fi** to choose another. A failed connection keeps your previously saved network.

@@ -4,16 +4,12 @@ mod setup;
 pub(super) mod ui;
 
 use alloc::{
-    boxed::Box,
     ffi::CString,
     string::{String, ToString},
     vec::Vec,
 };
 use chrono::NaiveDate;
-use core::{
-    ffi::{c_char, c_int, c_void},
-    ptr,
-};
+use core::ffi::{c_char, c_int};
 use serde::{Deserialize, Serialize};
 
 const MAX_FEEDS: usize = 4;
@@ -67,70 +63,15 @@ impl Feed {
 }
 
 unsafe extern "C" {
-    fn nvs_open(ns: *const c_char, mode: c_int, out: *mut u32) -> c_int;
-    fn nvs_close(handle: u32);
-    fn nvs_commit(handle: u32) -> c_int;
-    fn nvs_get_blob(handle: u32, key: *const c_char, buf: *mut c_void, len: *mut usize) -> c_int;
-    fn nvs_set_blob(handle: u32, key: *const c_char, buf: *const c_void, len: usize) -> c_int;
-    fn nvs_erase_key(handle: u32, key: *const c_char) -> c_int;
     fn dashboard_https_get(url: *const c_char, dst: *mut u8, capacity: c_int) -> c_int;
-    fn xTaskCreatePinnedToCore(
-        task: extern "C" fn(*mut c_void),
-        name: *const c_char,
-        stack_bytes: u32,
-        arg: *mut c_void,
-        priority: u32,
-        handle: *mut *mut c_void,
-        core: c_int,
-    ) -> c_int;
-    fn vTaskDelete(task: *mut c_void);
-    fn bsp_display_lock(timeout_ms: i32) -> bool;
-    fn bsp_display_unlock();
-    fn esp_timer_get_time() -> i64;
 }
 
-struct Nvs(u32);
-impl Nvs {
-    fn open(write: bool) -> Option<Self> {
-        let mut h = 0;
-        (unsafe { nvs_open(c"mosaic_calendar".as_ptr(), i32::from(write), &mut h) } == 0)
-            .then_some(h)
-            .map(Self)
-    }
-    fn load(&self, slot: usize) -> Option<Feed> {
-        let mut buf = [0u8; 1024];
-        let mut len = buf.len();
-        if unsafe {
-            nvs_get_blob(
-                self.0,
-                KEYS[slot].as_ptr(),
-                buf.as_mut_ptr().cast(),
-                &mut len,
-            )
-        } != 0
-        {
-            return None;
-        }
-        let f: Feed = serde_json::from_slice(buf.get(..len)?).ok()?;
-        Feed::new(&f.name, &f.url).ok()
-    }
-    fn store(&self, slot: usize, feed: Option<&Feed>) -> bool {
-        let key = KEYS[slot].as_ptr();
-        let result = if let Some(f) = feed {
-            let Ok(bytes) = serde_json::to_vec(f) else {
-                return false;
-            };
-            unsafe { nvs_set_blob(self.0, key, bytes.as_ptr().cast(), bytes.len()) }
-        } else {
-            unsafe { nvs_erase_key(self.0, key) }
-        };
-        result == 0 && unsafe { nvs_commit(self.0) } == 0
-    }
-}
-impl Drop for Nvs {
-    fn drop(&mut self) {
-        unsafe { nvs_close(self.0) }
-    }
+use crate::device::Nvs;
+
+fn load_feed(nvs: &Nvs, slot: usize) -> Option<Feed> {
+    let mut buf = [0u8; 1024];
+    let f: Feed = serde_json::from_slice(nvs.read(KEYS[slot], &mut buf)?).ok()?;
+    Feed::new(&f.name, &f.url).ok()
 }
 
 fn download(feed: &Feed, day: NaiveDate) -> Result<ical::Agenda, &'static str> {
@@ -150,27 +91,4 @@ fn download(feed: &Feed, day: NaiveDate) -> Result<ical::Agenda, &'static str> {
         return Err("Could not read feed. Check the secret link, Wi-Fi and 2 MiB limit.");
     }
     ical::parse(&mut bytes[..n as usize], day).ok_or("Google did not return a complete calendar.")
-}
-
-fn seconds() -> i64 {
-    (unsafe { esp_timer_get_time() }) / 1_000_000
-}
-fn spawn<T>(task: T, entry: extern "C" fn(*mut c_void)) -> bool {
-    let arg = Box::into_raw(Box::new(task));
-    if unsafe {
-        xTaskCreatePinnedToCore(
-            entry,
-            c"calendar".as_ptr(),
-            16384,
-            arg.cast(),
-            3,
-            ptr::null_mut(),
-            i32::MAX,
-        )
-    } != 1
-    {
-        unsafe { drop(Box::from_raw(arg)) };
-        return false;
-    }
-    true
 }

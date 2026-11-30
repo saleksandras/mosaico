@@ -1,16 +1,17 @@
 use super::{
-    Feed, MAX_FEEDS, Nvs, bsp_display_lock, bsp_display_unlock, download,
+    Feed, KEYS, MAX_FEEDS, Nvs, download,
     ical::{Agenda, Event, vilnius},
-    seconds, setup, spawn, vTaskDelete,
+    load_feed, setup,
 };
 use crate::{
     dashboard::{Widget, dashboard_group, dashboard_label, dashboard_set_visible},
+    device::{seconds, spawn, vTaskDelete, with_display},
     lvgl::*,
+    pairing::Session,
     server_settings::button,
 };
 use alloc::{
     boxed::Box,
-    ffi::CString,
     format,
     string::{String, ToString},
     sync::Arc,
@@ -30,10 +31,6 @@ unsafe extern "C" {
     fn lv_obj_add_flag(obj: Widget, flags: u32);
     fn lv_label_set_recolor(obj: Widget, enabled: bool);
     fn lv_label_set_long_mode(obj: Widget, mode: u32);
-    fn lv_qrcode_create(parent: Widget) -> Widget;
-    fn lv_qrcode_set_size(obj: Widget, size: i32);
-    fn lv_qrcode_set_quiet_zone(obj: Widget, enabled: bool);
-    fn lv_qrcode_update(obj: Widget, data: *const u8, len: u32) -> u32;
     fn lv_event_get_current_target(event: Widget) -> Widget;
     fn time(out: *mut i64) -> i64;
 }
@@ -67,38 +64,13 @@ pub(crate) struct Calendar {
     note: Widget,
     qr: Widget,
     address: Widget,
-    session: Option<Arc<setup::Session>>,
+    session: Option<Arc<Session>>,
     sources: [Option<Source>; MAX_FEEDS],
     day: Option<NaiveDate>,
     minute: Option<NaiveDateTime>,
     online: bool,
     fetching: bool,
     dirty: bool,
-}
-
-fn label(parent: Widget, x: i32, y: i32, w: i32, value: &str) -> Widget {
-    unsafe {
-        let l = lv_label_create(parent);
-        lv_obj_set_pos(l, x, y);
-        lv_obj_set_width(l, w);
-        set(l, value);
-        l
-    }
-}
-fn set(widget: Widget, s: &str) {
-    // All external names and event titles have been stripped of control characters.
-    if let Ok(s) = CString::new(s) {
-        unsafe {
-            lv_label_set_text(widget, s.as_ptr());
-        }
-    }
-}
-fn screen() -> Widget {
-    unsafe {
-        let s = lv_obj_create(ptr::null_mut());
-        lv_obj_remove_flag(s, SCROLLABLE);
-        s
-    }
 }
 
 pub(crate) unsafe fn install(home: Widget) -> *mut Calendar {
@@ -113,21 +85,7 @@ pub(crate) unsafe fn install(home: Widget) -> *mut Calendar {
             core::array::from_fn(|i| button(management, 328, 84 + i as i32 * 62, 128, c"Remove"));
         let add = button(management, 24, 342, 432, c"Add calendar");
         let note = label(management, 24, 407, 432, "");
-        let setup_screen = screen();
-        let cancel = button(setup_screen, 16, 16, 94, c"Back");
-        label(setup_screen, 126, 30, 335, "Add calendar");
-        let qr = lv_qrcode_create(setup_screen);
-        lv_qrcode_set_size(qr, 224);
-        lv_qrcode_set_quiet_zone(qr, true);
-        lv_obj_set_pos(qr, 128, 85);
-        label(
-            setup_screen,
-            24,
-            324,
-            432,
-            "Scan or open this address on the same Wi-Fi.",
-        );
-        let address = label(setup_screen, 24, 393, 432, "");
+        let (setup_screen, cancel, qr, address) = crate::pairing::setup_screen("Add calendar");
         let today = screen();
         let done = button(today, 16, 16, 84, c"Back");
         label(today, 128, 30, 310, "Today");
@@ -152,9 +110,9 @@ pub(crate) unsafe fn install(home: Widget) -> *mut Calendar {
             }
         }
         dashboard_set_visible(row, false);
-        let nvs = Nvs::open(false);
+        let nvs = Nvs::open(c"mosaic_calendar", false);
         let sources =
-            core::array::from_fn(|i| nvs.as_ref().and_then(|n| n.load(i)).map(Source::new));
+            core::array::from_fn(|i| nvs.as_ref().and_then(|n| load_feed(n, i)).map(Source::new));
         let model = Box::into_raw(Box::new(Calendar {
             dashboard: lv_obj_get_screen(home),
             management,
@@ -193,19 +151,6 @@ pub(crate) unsafe fn install(home: Widget) -> *mut Calendar {
     }
 }
 
-// Mutations, whether from LVGL callbacks or task completions, are serialized by
-// the display lock. Workers hold only a raw pointer to this lifetime-long model.
-pub(super) unsafe fn with_display<T>(
-    ui: *mut Calendar,
-    f: impl FnOnce(&mut Calendar) -> T,
-) -> Option<T> {
-    if !unsafe { bsp_display_lock(-1) } {
-        return None;
-    }
-    let out = f(unsafe { &mut *ui });
-    unsafe { bsp_display_unlock() };
-    Some(out)
-}
 fn model(e: Widget) -> *mut Calendar {
     unsafe { lv_event_get_user_data(e).cast() }
 }
@@ -263,7 +208,7 @@ unsafe extern "C" fn forget(e: Widget) {
         let Some(i) = ui.remove.iter().position(|&w| w == target) else {
             return;
         };
-        if Nvs::open(true).is_some_and(|n| n.store(i, None)) {
+        if Nvs::open(c"mosaic_calendar", true).is_some_and(|n| n.store::<Feed>(KEYS[i], None)) {
             ui.sources[i] = None;
             ui.dirty = true;
             set(ui.note, "Calendar removed.");
@@ -294,7 +239,7 @@ impl Calendar {
             .position(|s| s.as_ref().is_some_and(|s| s.feed.url == f.url))
             .or_else(|| self.sources.iter().position(Option::is_none))
             .ok_or("Calendar list is full.")?;
-        if !Nvs::open(true).is_some_and(|n| n.store(i, Some(&f))) {
+        if !Nvs::open(c"mosaic_calendar", true).is_some_and(|n| n.store(KEYS[i], Some(&f))) {
             return Err("Could not save the calendar. Try again.");
         }
         let mut source = Source::new(f);
@@ -401,6 +346,7 @@ impl Calendar {
             s.next = now + 60;
             let feed = s.feed.clone();
             self.fetching = spawn(
+                c"calendar",
                 Fetch {
                     feed,
                     slot,

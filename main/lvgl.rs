@@ -67,3 +67,32 @@ pub(super) unsafe fn back_swipe_target(
         }
     }
 }
+
+use alloc::ffi::CString;
+use core::ptr;
+unsafe extern "C" {
+    pub fn lv_qrcode_update(obj: Widget, data: *const u8, len: u32) -> u32;
+}
+pub(crate) fn label(parent: Widget, x: i32, y: i32, w: i32, value: &str) -> Widget {
+    unsafe {
+        let l = lv_label_create(parent);
+        lv_obj_set_pos(l, x, y);
+        lv_obj_set_width(l, w);
+        set(l, value);
+        l
+    }
+}
+pub(crate) fn set(widget: Widget, s: &str) {
+    if let Ok(s) = CString::new(s) {
+        unsafe {
+            lv_label_set_text(widget, s.as_ptr());
+        }
+    }
+}
+pub(crate) fn screen() -> Widget {
+    unsafe {
+        let s = lv_obj_create(ptr::null_mut());
+        lv_obj_remove_flag(s, SCROLLABLE);
+        s
+    }
+}

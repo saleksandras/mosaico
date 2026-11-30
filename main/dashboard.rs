@@ -153,6 +153,7 @@ unsafe extern "C" fn detach_swipe_hint(event: Widget) {
 }
 
 struct Home {
+    flights: *mut crate::flights::ui::Flights,
     calendar: *mut crate::calendar::ui::Calendar,
     date: Widget,
     clock: Widget,
@@ -197,7 +198,8 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         let credit = dashboard_label(panel, 32, 161, 180, 14, MUTED, false);
         text(credit, c"Open-Meteo");
         let calendar = crate::calendar::ui::install(tile);
-        crate::face::install(tile);
+        let face_slot = crate::face::install(tile);
+        let flights = crate::flights::ui::install(tile, face_slot);
         lvgl::lv_obj_add_event_cb(
             lv_obj_get_screen(tile),
             show_swipe_hint,
@@ -206,6 +208,7 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         );
         Box::into_raw(Box::new(Home {
             calendar,
+            flights,
             date,
             clock,
             panel,
@@ -282,7 +285,10 @@ unsafe extern "C" fn mosaic_home_tick(model: *mut Home) {
     let clock = unsafe { dashboard_clock_read(&mut t) }.then_some(t);
     home.update_clock(clock);
     let online = unsafe { wifi_station_is_connected() };
-    unsafe { (*home.calendar).tick(online, clock.is_some()) };
+    unsafe {
+        (*home.calendar).tick(online, clock.is_some());
+        (*home.flights).tick(online, clock.is_some());
+    }
     if !online || clock.is_none() {
         home.show(None);
         home.next_fetch = 0;
