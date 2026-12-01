@@ -1,5 +1,5 @@
 use super::{
-    NEARBY_INTERVAL_SECS, Plane, QUIET_INTERVAL_SECS, api,
+    NEARBY_INTERVAL_SECS, Plane, QUIET_INTERVAL_SECS, api, routes,
     settings::{self, Config},
 };
 use crate::{
@@ -32,6 +32,8 @@ pub(crate) struct Flights {
     note: Widget,
     panel: Widget,
     title: Widget,
+    origin: Widget,
+    destination: Widget,
     details: Widget,
     distance: Widget,
     face: Widget,
@@ -43,6 +45,8 @@ pub(crate) struct Flights {
     next: i64,
     quota_until: i64,
     planes: Vec<Plane>,
+    routes: routes::Cache,
+    route_fetching: bool,
     rotation_started: i64,
     displayed: Option<usize>,
 }
@@ -63,10 +67,12 @@ pub(crate) unsafe fn install(home: Widget, face_slot: Widget) -> *mut Flights {
         let panel = dashboard_group(home, 0, 277, 480, 188);
         dashboard_style_home(panel, 0x000000, 0xfffaf2);
         let distance = dashboard_label(panel, 32, 5, 416, 20, 0xe25a42, false);
-        let title = dashboard_label(panel, 32, 41, 416, 32, 0xfffaf2, false);
-        let details = dashboard_label(panel, 32, 94, 416, 20, 0xfffaf2, false);
-        let credit = dashboard_label(panel, 32, 161, 180, 14, 0xcbbcaf, false);
-        set(credit, "OpenSky Network");
+        let title = dashboard_label(panel, 32, 30, 416, 32, 0xfffaf2, false);
+        let details = dashboard_label(panel, 32, 129, 416, 20, 0xfffaf2, false);
+        let credit = dashboard_label(panel, 32, 161, 416, 14, 0xcbbcaf, false);
+        set(credit, "OpenSky Network  |  Routes: adsbdb");
+        let origin = dashboard_label(panel, 32, 72, 416, 20, 0xfffaf2, false);
+        let destination = dashboard_label(panel, 32, 99, 416, 20, 0xfffaf2, false);
         let face = dashboard_label(face_slot, 0, 0, 436, 20, 0xffffff, false);
         dashboard_set_visible(panel, false);
         dashboard_set_visible(face, false);
@@ -82,6 +88,8 @@ pub(crate) unsafe fn install(home: Widget, face_slot: Widget) -> *mut Flights {
             note,
             panel,
             title,
+            origin,
+            destination,
             details,
             distance,
             face,
@@ -93,6 +101,8 @@ pub(crate) unsafe fn install(home: Widget, face_slot: Widget) -> *mut Flights {
             next: 0,
             quota_until: 0,
             planes: Vec::new(),
+            routes: routes::Cache::default(),
+            route_fetching: false,
             rotation_started: 0,
             displayed: None,
         }));
@@ -188,7 +198,7 @@ impl Flights {
             set(
                 self.summary,
                 &format!(
-                    "{state}  ·  {} km  ·  {:.5}, {:.5}\n{QUIET_INTERVAL_SECS} s when quiet  ·  {NEARBY_INTERVAL_SECS} s with planes",
+                    "{state}  |  {} km  |  {:.5}, {:.5}\n{QUIET_INTERVAL_SECS} s when quiet  |  {NEARBY_INTERVAL_SECS} s with planes",
                     c.radius, c.location.lat, c.location.lon
                 ),
             );
@@ -257,10 +267,10 @@ impl Flights {
         if let Some(i) = index {
             let plane = &self.planes[i];
             let heading = if self.planes.len() == 1 {
-                format!("Nearby plane  ·  {:.1} km", plane.distance)
+                format!("Nearby plane  |  {:.1} km", plane.distance)
             } else {
                 format!(
-                    "Plane {} of {}  ·  {:.1} km",
+                    "Plane {} of {}  |  {:.1} km",
                     i + 1,
                     self.planes.len(),
                     plane.distance
@@ -269,14 +279,60 @@ impl Flights {
             set(self.distance, &heading);
             set(self.title, plane.identifier());
             set(self.details, &plane.details());
-            set(
-                self.face,
-                &format!("{}  ·  {:.1} km", plane.identifier(), plane.distance),
-            );
+            self.show_route(plane);
         }
         unsafe {
             dashboard_set_visible(self.panel, index.is_some());
             dashboard_set_visible(self.face, index.is_some());
+        }
+    }
+
+    fn show_route(&self, plane: &Plane) {
+        let callsign = plane.callsign.as_deref().filter(|s| routes::eligible(s));
+        let cached = callsign.and_then(|s| self.routes.get(s));
+        let id = plane.identifier();
+        let km = plane.distance;
+        if let Some(route) = cached.and_then(|e| e.route.as_ref()) {
+            set(self.origin, &route.origin_label());
+            set(self.destination, &route.destination_label());
+            set(
+                self.face,
+                &format!("{id}  |  {km:.1} km\n{}", route.short()),
+            );
+        } else {
+            let pending =
+                callsign.is_some() && cached.is_none() && self.routes.next_request <= seconds() + 2;
+            set(
+                self.origin,
+                if pending {
+                    "Checking route..."
+                } else {
+                    "Route unavailable"
+                },
+            );
+            set(self.destination, "");
+            set(self.face, &format!("{id}  |  {km:.1} km"));
+        }
+    }
+
+    fn check_routes(&mut self, now: i64) {
+        if self.route_fetching || now < self.routes.next_request {
+            return;
+        }
+        let next = self
+            .planes
+            .iter()
+            .filter_map(|p| p.callsign.as_deref())
+            .find(|s| routes::eligible(s) && self.routes.get(s).is_none());
+        if let Some(callsign) = next {
+            let job = RouteFetch {
+                callsign: callsign.into(),
+                ui: self,
+            };
+            self.route_fetching = spawn(c"plane_route", job, fetch_route);
+            if !self.route_fetching {
+                self.routes.next_request = now + 5;
+            }
         }
     }
     pub(crate) fn tick(&mut self, online: bool, clock_ready: bool) {
@@ -313,10 +369,12 @@ impl Flights {
         let utc = api::utc();
         let count = self.planes.len();
         self.planes.retain(|p| p.expires > utc);
-        if count != self.planes.len() && !self.planes.is_empty() {
+        let route_expired = self.routes.expire(now);
+        if (count != self.planes.len() || route_expired) && !self.planes.is_empty() {
             self.displayed = None;
         }
         self.render(now);
+        self.check_routes(now);
         if now >= self.next.max(self.quota_until) && !self.fetching {
             let config = self.config.as_ref().unwrap().clone();
             let job = Fetch {
@@ -333,6 +391,30 @@ impl Flights {
     }
 }
 
+struct RouteFetch {
+    callsign: alloc::string::String,
+    ui: *mut Flights,
+}
+
+extern "C" fn fetch_route(arg: Widget) {
+    {
+        let job = unsafe { Box::from_raw(arg.cast::<RouteFetch>()) };
+        let result = routes::lookup(&job.callsign);
+        unsafe {
+            with_display(job.ui, |ui| {
+                ui.route_fetching = false;
+                ui.routes.remember(job.callsign, result, seconds());
+                if let Some(plane) = ui.displayed.and_then(|i| ui.planes.get(i))
+                    && plane.expires > api::utc()
+                {
+                    ui.show_route(plane);
+                }
+            });
+        }
+    }
+    unsafe { vTaskDelete(ptr::null_mut()) };
+}
+
 struct Fetch {
     config: Config,
     generation: u32,
@@ -347,7 +429,7 @@ extern "C" fn fetch(arg: Widget) {
                 ui.fetching = false;
                 let now = seconds();
                 if let Err(error) = &result
-                    && error.rate_limited
+                    && error.status == Some(429)
                 {
                     ui.quota_until = now + error.retry_secs;
                     if ui.config.as_ref().is_some_and(|c| c.enabled) {

@@ -1,4 +1,5 @@
 mod api;
+mod routes;
 mod settings;
 pub(crate) mod ui;
 
@@ -98,7 +99,7 @@ impl Plane {
 
     fn details(&self) -> String {
         match (self.category, self.altitude_m) {
-            (Some(category), Some(m)) => format!("{category}  ·  {m} m"),
+            (Some(category), Some(m)) => format!("{category}  |  {m} m"),
             (Some(category), None) => category.into(),
             (None, Some(m)) => format!("Altitude {m} m"),
             (None, None) => String::new(),
@@ -218,7 +219,7 @@ mod tests {
         ]);
         let p = Plane::from_state(&row, loc, 5, now).unwrap();
         assert_eq!(p.identifier(), "BTI123");
-        assert_eq!(p.details(), "Large aircraft  ·  915 m");
+        assert_eq!(p.details(), "Large aircraft  |  915 m");
         for (index, value) in [
             (3, json!(now - 40)),
             (3, Value::Null),

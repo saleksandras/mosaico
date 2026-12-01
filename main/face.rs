@@ -161,7 +161,7 @@ pub(super) unsafe fn install(home_tile: Widget) -> Widget {
         // board_show creates the Home and Settings tiles in this order before installing the dashboard.
         server_settings::install(lv_obj_get_child(pages, 1), dashboard);
 
-        let flight_slot = crate::dashboard::dashboard_group(screen, 22, 432, 436, 46);
+        let flight_slot = crate::dashboard::dashboard_group(screen, 22, 422, 436, 56);
         let panel = lv_obj_create(screen);
         lv_obj_remove_style_all(panel);
         lv_obj_set_pos(panel, 28, 332);

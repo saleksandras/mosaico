@@ -1,8 +1,8 @@
-use super::{Bounds, Plane, read_states, settings::Config};
+use super::{Plane, read_states, settings::Config};
 use crate::device::seconds;
 use alloc::{format, vec::Vec};
 use core::{
-    ffi::{c_char, c_int, c_void},
+    ffi::{CStr, c_char, c_int, c_void},
     ptr,
 };
 
@@ -43,14 +43,14 @@ impl Drop for Tls {
 pub(super) struct Failure {
     pub message: &'static str,
     pub retry_secs: i64,
-    pub rate_limited: bool,
+    pub status: Option<u16>,
 }
 impl From<&'static str> for Failure {
     fn from(message: &'static str) -> Self {
         Self {
             message,
             retry_secs: 90,
-            rate_limited: false,
+            status: None,
         }
     }
 }
@@ -77,7 +77,7 @@ fn response(bytes: &[u8], eof: bool) -> Result<Option<Vec<u8>>, Failure> {
             return Err(Failure {
                 message: "OpenSky denied access from this network. Retrying later.",
                 retry_secs: 3600,
-                rate_limited: false,
+                status: http.code,
             });
         }
         Some(429) => {
@@ -95,10 +95,15 @@ fn response(bytes: &[u8], eof: bool) -> Result<Option<Vec<u8>>, Failure> {
             return Err(Failure {
                 message: RATE_LIMIT_MESSAGE,
                 retry_secs: i64::from(retry.max(1)),
-                rate_limited: true,
+                status: http.code,
             });
         }
-        _ => return Err("OpenSky request failed. Retrying.".into()),
+        _ => {
+            return Err(Failure {
+                status: http.code,
+                .."OpenSky request failed. Retrying.".into()
+            });
+        }
     }
     let body = &bytes[offset..];
     if let Some(encoding) = header("Transfer-Encoding") {
@@ -153,7 +158,7 @@ fn response(bytes: &[u8], eof: bool) -> Result<Option<Vec<u8>>, Failure> {
     if eof { Err(INVALID.into()) } else { Ok(None) }
 }
 
-fn get(bounds: &Bounds) -> Result<Vec<u8>, Failure> {
+pub(super) fn get(host: &CStr, path: &str, limit: usize) -> Result<Vec<u8>, Failure> {
     let handle = unsafe { esp_transport_ssl_init() };
     if handle.is_null() {
         return Err(NETWORK.into());
@@ -161,12 +166,13 @@ fn get(bounds: &Bounds) -> Result<Vec<u8>, Failure> {
     let tls = Tls(handle);
     unsafe {
         esp_transport_ssl_crt_bundle_attach(tls.0, esp_crt_bundle_attach);
-        if esp_transport_connect(tls.0, HOST.as_ptr(), 443, 8000) != 0 {
+        if esp_transport_connect(tls.0, host.as_ptr(), 443, 8000) != 0 {
             return Err(NETWORK.into());
         }
     }
     let request = format!(
-        "GET /api/states/all?{bounds}&extended=1 HTTP/1.1\r\nHost: opensky-network.org\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        host.to_str().expect("ASCII API hostname")
     );
     let mut data = request.as_bytes();
     let deadline = seconds() + 12;
@@ -188,7 +194,7 @@ fn get(bounds: &Bounds) -> Result<Vec<u8>, Failure> {
             continue;
         }
         if n > 0 {
-            if bytes.len() + n as usize > MAX_RESPONSE {
+            if bytes.len() + n as usize > limit {
                 return Err(INVALID.into());
             }
             bytes.extend_from_slice(&buf[..n as usize]);
@@ -203,7 +209,8 @@ fn get(bounds: &Bounds) -> Result<Vec<u8>, Failure> {
 pub(super) fn fetch(config: &Config) -> Result<Vec<Plane>, Failure> {
     let mut nearby = Vec::new();
     for bounds in config.location.bounds(config.radius) {
-        let bytes = get(&bounds)?;
+        let path = format!("/api/states/all?{bounds}&extended=1");
+        let bytes = get(HOST, &path, MAX_RESPONSE)?;
         nearby.extend(read_states(&bytes, config.location, config.radius, utc()).ok_or(INVALID)?);
     }
     // A plane can cross the date line between the two requests. Keep its newest position.
