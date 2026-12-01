@@ -60,15 +60,14 @@ unsafe extern "C" {
 }
 
 const SAMPLE_RATE: usize = 48_000;
-const TONE_FRAMES: usize = SAMPLE_RATE / 4;
 const FADE_FRAMES: usize = SAMPLE_RATE / 100;
 
 // One cycle of a 600 Hz triangle wave at 48 kHz. Fade both ends over 10 ms.
-fn sample(frame: usize) -> i16 {
+fn sample(frame: usize, tone_frames: usize) -> i16 {
     let phase = (frame % 80) as i32;
     let triangle = 20 - (phase - 40).abs();
     let fade = frame
-        .min(TONE_FRAMES.saturating_sub(frame + 1))
+        .min(tone_frames.saturating_sub(frame + 1))
         .min(FADE_FRAMES);
     (triangle * 350 * fade as i32 / FADE_FRAMES as i32) as i16
 }
@@ -80,35 +79,41 @@ pub extern "C" fn mosaic_demo() -> c_int {
         if status != 0 {
             return status;
         }
-        let status = play_boot_tone();
+        let (status, _) = play_tone(250);
         audio::start_after_boot_tone();
         status
     }
 }
 
-unsafe fn play_boot_tone() -> c_int {
+// Keep the PCM buffer off the main task's stack until display setup returns.
+// Report whether any samples were accepted, even if a later write or close failed.
+#[inline(never)]
+unsafe fn play_tone(duration_ms: usize) -> (c_int, bool) {
     unsafe {
         let speaker = board_open_speaker(SAMPLE_RATE as u32, 45);
         if speaker.is_null() {
-            return -1;
+            return (-1, false);
         }
 
         // The BSP uses stereo I²S slots for the mono speaker. Send the same
         // sample to both. The silent tail lets queued audio reach the DAC.
         let mut stereo = [0_i16; 480];
-        let total_frames = TONE_FRAMES + SAMPLE_RATE / 5;
+        let tone_frames = SAMPLE_RATE * duration_ms / 1000;
+        let total_frames = tone_frames + SAMPLE_RATE / 5;
         let mut status = 0;
+        let mut started = false;
         for start in (0..total_frames).step_by(stereo.len() / 2) {
             let frames = (total_frames - start).min(stereo.len() / 2);
             for (offset, pair) in stereo[..2 * frames].chunks_exact_mut(2).enumerate() {
-                pair.fill(sample(start + offset));
+                pair.fill(sample(start + offset, tone_frames));
             }
             status = board_write(speaker, stereo.as_mut_ptr(), frames * 4);
             if status != 0 {
                 break;
             }
+            started = true;
         }
         let close_status = board_close_speaker(speaker);
-        if status == 0 { close_status } else { status }
+        (if status == 0 { close_status } else { status }, started)
     }
 }

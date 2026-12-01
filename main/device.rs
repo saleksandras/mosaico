@@ -1,4 +1,4 @@
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
 use core::{
     ffi::{CStr, c_char, c_int, c_void},
     ptr,
@@ -53,11 +53,22 @@ impl Nvs {
         let mut h = 0;
         (unsafe { nvs_open(namespace.as_ptr(), i32::from(write), &mut h) } == 0).then(|| Self(h))
     }
-    pub fn read<'a>(&self, key: &CStr, buf: &'a mut [u8]) -> Option<&'a [u8]> {
-        let mut len = buf.len();
+    pub fn read(&self, key: &CStr) -> Option<Vec<u8>> {
+        self.read_bounded(key, 1024)
+    }
+    pub fn read_bounded(&self, key: &CStr, limit: usize) -> Option<Vec<u8>> {
+        // Configuration is read during display startup on the main task.
+        let mut len = limit;
+        let mut buf = Vec::<u8>::new();
+        buf.try_reserve_exact(len).ok()?;
+        buf.resize(len, 0);
         let status =
             unsafe { nvs_get_blob(self.0, key.as_ptr(), buf.as_mut_ptr().cast(), &mut len) };
-        if status == 0 { buf.get(..len) } else { None }
+        if status != 0 || len > buf.len() {
+            return None;
+        }
+        buf.truncate(len);
+        Some(buf)
     }
     pub fn store<T: serde::Serialize>(&self, key: &CStr, value: Option<&T>) -> bool {
         let result = if let Some(v) = value {
