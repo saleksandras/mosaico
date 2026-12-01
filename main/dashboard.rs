@@ -197,9 +197,9 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         text(location, &location_text);
         let credit = dashboard_label(panel, 32, 161, 180, 14, MUTED, false);
         text(credit, c"Open-Meteo");
-        let calendar = crate::calendar::ui::install(tile);
-        let face_slot = crate::face::install(tile);
-        let flights = crate::flights::ui::install(tile, face_slot);
+        let face = crate::face::install(tile);
+        let calendar = crate::calendar::ui::install(tile, face);
+        let flights = crate::flights::ui::install(tile, face.flight_slot);
         lvgl::lv_obj_add_event_cb(
             lv_obj_get_screen(tile),
             show_swipe_hint,

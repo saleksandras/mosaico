@@ -26,6 +26,8 @@ The dashboard shows the weekday, date, and a 24-hour clock. Mosaic syncs the clo
 
 Connect a Google calendar in **Settings → Calendar** to see your current or next event beneath the clock. Tap the event row to open **Today**, a combined agenda for your connected calendars. [Set up Google Calendar on Mosaic](GOOGLE_CALENDAR.md).
 
+Five minutes before a timed event, the face lowers its coffee and shows a countdown such as **Standup in 5 min**. Tap the face to see the meeting title and its start time in Vilnius. Tap again to return. The reminder can appear on the face or bring it up from the clock. While you use another screen or the microphone, it waits until you return and the event is still upcoming.
+
 When online, Mosaic fetches the outdoor temperature in °C, a condition icon, and today's high and low from [Open-Meteo](https://open-meteo.com/). It refreshes every 15 minutes. Disconnecting hides the entire weather panel and shows a crossed Wi-Fi icon in the top-right corner. The forecast and clock default to Vilnius, Lithuania. To use another location, change the city label, forecast coordinates and time zone, and clock time-zone rule in `main/weather.rs`.
 
 ### Nearby planes

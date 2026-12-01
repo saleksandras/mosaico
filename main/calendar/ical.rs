@@ -7,7 +7,8 @@ use alloc::{
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Event {
+pub(crate) struct Event {
+    pub uid: Option<String>,
     pub title: String,
     pub all_day: bool,
     pub start: NaiveDateTime, // UTC, including the local midnight of a date-only event
@@ -17,6 +18,7 @@ pub(super) struct Event {
 #[derive(Default)]
 pub(super) struct Agenda {
     pub events: Vec<Event>,
+    pub after_midnight: Vec<Event>,
     pub incomplete: bool,
 }
 
@@ -329,7 +331,8 @@ pub(super) fn parse(data: &mut [u8], day: NaiveDate) -> Option<Agenda> {
     let mut agenda = Agenda::default();
     let midnight = day.and_time(NaiveTime::MIN);
     let from = local_utc(midnight);
-    let to = local_utc(midnight + Duration::days(1));
+    let next_midnight = local_utc(midnight + Duration::days(1));
+    let to = next_midnight + super::REMINDER_LEAD + Duration::seconds(1);
     for block in events().filter(|b| value(b, "STATUS") != Some("CANCELLED")) {
         let Some(start) = stamp(block, "DTSTART") else {
             agenda.incomplete = true;
@@ -388,6 +391,7 @@ pub(super) fn parse(data: &mut [u8], day: NaiveDate) -> Option<Agenda> {
                 return;
             }
             agenda.events.push(Event {
+                uid: (!uid.is_empty()).then(|| uid.to_string()),
                 title: title(value(block, "SUMMARY").unwrap_or("")),
                 all_day,
                 start: at,
@@ -431,6 +435,11 @@ pub(super) fn parse(data: &mut [u8], day: NaiveDate) -> Option<Agenda> {
             }
         }
     }
+    agenda.after_midnight = agenda
+        .events
+        .extract_if(.., |e| e.start >= next_midnight)
+        .filter(|e| !e.all_day)
+        .collect();
     agenda.events.sort_by_key(|e| (!e.all_day, e.start));
     Some(agenda)
 }
@@ -473,6 +482,8 @@ mod tests {
             ["Weekend", "Overnight", "Late"]
         );
         assert!(!a.incomplete);
+        assert_eq!(a.after_midnight.len(), 1);
+        assert_eq!(a.after_midnight[0].title, "Tomorrow");
     }
 
     #[test]

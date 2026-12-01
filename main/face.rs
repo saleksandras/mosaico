@@ -1,6 +1,7 @@
 use crate::{
     ai_button,
     breathing_screen::BreathingScreen,
+    calendar::{Event, ReminderChange, Reminders, clock_time},
     camera_screen::CameraScreen,
     dashboard::{Widget, dashboard_round_rect, dashboard_stroke, dashboard_style_home},
     lvgl::*,
@@ -8,7 +9,8 @@ use crate::{
     server_settings,
     voice::{Outcome, Session},
 };
-use alloc::{boxed::Box, ffi::CString, sync::Arc};
+use alloc::{boxed::Box, ffi::CString, format, sync::Arc};
+use chrono::NaiveDateTime;
 use core::{
     cell::{Cell, RefCell},
     ffi::{CStr, c_char, c_int, c_uint},
@@ -20,6 +22,7 @@ const INPUT_POLL_MS: u32 = 40;
 const DOUBLE_TAP_MS: u32 = 350;
 const TAP_RADIUS_PX: i32 = 36;
 const COFFEE_MS: u32 = 2_200;
+const CUP_TRAVEL_MS: u32 = 480;
 const SHORT_TAP_POSE_MS: u32 = 800;
 const BLACK: u32 = 0x000000;
 const WHITE: u32 = 0xffffff;
@@ -102,6 +105,7 @@ unsafe extern "C" {
     fn lv_obj_remove_style_all(obj: Widget);
     fn lv_obj_scroll_to_y(obj: Widget, y: i32, animate: c_uint);
     fn lv_obj_set_style_text_align(obj: Widget, align: c_uint, selector: u32);
+    fn lv_label_set_long_mode(obj: Widget, mode: c_uint);
     #[cfg(target_os = "none")]
     fn lv_obj_set_style_text_font(obj: Widget, font: Widget, selector: u32);
     #[cfg(target_os = "none")]
@@ -129,7 +133,7 @@ unsafe extern "C" {
     fn usleep(microseconds: u32) -> c_int;
 }
 
-struct Face {
+pub(crate) struct Face {
     screen: Widget,
     camera: &'static CameraScreen,
     breathing: &'static BreathingScreen,
@@ -139,7 +143,9 @@ struct Face {
     pose: Cell<Pose>,
     panel: Widget,
     message: Widget,
-    flight_slot: Widget,
+    pub(crate) flight_slot: Widget,
+    reminder_label: Widget,
+    reminders: RefCell<Reminders>,
     return_screen: Cell<Option<Widget>>,
     session: RefCell<Option<Arc<Session>>>,
     wave: Cell<Option<[u32; 5]>>,
@@ -151,7 +157,7 @@ struct Face {
 
 // Called once under the display lock. Both screens and the callbacks live for
 // the life of the display, independently of the weather worker.
-pub(super) unsafe fn install(home_tile: Widget) -> Widget {
+pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
     unsafe {
         let screen = lv_obj_create(ptr::null_mut());
         lv_obj_remove_flag(screen, SCROLLABLE);
@@ -169,12 +175,18 @@ pub(super) unsafe fn install(home_tile: Widget) -> Widget {
         let message = lv_label_create(panel);
         lv_obj_set_width(message, 418);
         lv_obj_set_style_text_align(message, 2, 0); // LV_TEXT_ALIGN_CENTER
+        let reminder_label = label(screen, 22, 415, 436, "");
+        lv_obj_set_style_text_align(reminder_label, 2, 0);
+        lv_label_set_long_mode(reminder_label, 1); // dots, up to two lines
+        lv_obj_set_size(reminder_label, 436, 62);
+        crate::dashboard::dashboard_set_visible(reminder_label, false);
         #[cfg(target_os = "none")]
         {
             static FONT: &[u8] = include_bytes!(env!("MOSAIC_TRANSCRIPT_FONT"));
             let font = lv_tiny_ttf_create_data(FONT.as_ptr(), FONT.len(), 24);
             if !font.is_null() {
                 lv_obj_set_style_text_font(message, font, 0);
+                lv_obj_set_style_text_font(reminder_label, font, 0);
             }
         }
         crate::dashboard::dashboard_set_visible(panel, false);
@@ -190,6 +202,8 @@ pub(super) unsafe fn install(home_tile: Widget) -> Widget {
             panel,
             message,
             flight_slot,
+            reminder_label,
+            reminders: RefCell::default(),
             return_screen: Cell::new(None),
             session: RefCell::new(None),
             wave: Cell::new(None),
@@ -233,7 +247,7 @@ pub(super) unsafe fn install(home_tile: Widget) -> Widget {
             printf(c"mosaic: could not start face motion\n".as_ptr());
             (*face.cast::<Face>()).breathing.unavailable();
         }
-        flight_slot
+        &*face.cast::<Face>()
     }
 }
 
@@ -297,6 +311,54 @@ extern "C" fn read_motion(arg: Widget) {
 }
 
 impl Face {
+    pub(crate) fn update_reminder<'a>(
+        &self,
+        now: Option<NaiveDateTime>,
+        events: impl Iterator<Item = &'a Event>,
+    ) {
+        unsafe {
+            let active = lv_screen_active();
+            let available = self.return_screen.get().is_none()
+                && (active == self.screen
+                    || (active == self.dashboard && lv_obj_get_scroll_y(self.pages) == 0));
+            let mut reminders = self.reminders.borrow_mut();
+            let change = reminders.update(now.filter(|_| available), events);
+            if change == ReminderChange::Unchanged {
+                return;
+            }
+            let visible = reminders.current.is_some();
+            crate::dashboard::dashboard_set_visible(self.reminder_label, visible);
+            crate::dashboard::dashboard_set_visible(
+                self.flight_slot,
+                !visible && self.return_screen.get().is_none(),
+            );
+            if let Some((event, minutes)) = &reminders.current {
+                let caption = if event.title.chars().count() > 20 {
+                    format!("In {minutes} min\n{}", event.title)
+                } else {
+                    format!("{} in {minutes} min", event.title)
+                };
+                set(self.reminder_label, &caption);
+                if change == ReminderChange::New {
+                    self.cancel_tap();
+                    if active != self.screen {
+                        lv_screen_load(self.screen);
+                    }
+                    let tick = lv_tick_get();
+                    // Enter the lowering phase at the mug's current height, or lower a full mug.
+                    let remaining = self
+                        .coffee_started
+                        .get()
+                        .map(|start| cup_height(tick.wrapping_sub(start)))
+                        .unwrap_or(CUP_TRAVEL_MS);
+                    self.coffee_started
+                        .set(Some(tick.wrapping_sub(COFFEE_MS - remaining)));
+                    lv_obj_invalidate_area(self.screen, &FACE_AND_CUP);
+                }
+            }
+        }
+    }
+
     fn cancel_tap(&self) {
         self.touch_started.set(None);
         self.pending_tap.set(None);
@@ -332,6 +394,7 @@ impl Face {
             lv_label_set_text(self.message, text.as_ptr());
             lv_obj_scroll_to_y(self.panel, 0, 0);
             crate::dashboard::dashboard_set_visible(self.panel, true);
+            crate::dashboard::dashboard_set_visible(self.reminder_label, false);
             crate::dashboard::dashboard_set_visible(self.flight_slot, false);
         }
     }
@@ -403,7 +466,9 @@ impl Face {
         self.set_wave(None);
         unsafe {
             crate::dashboard::dashboard_set_visible(self.panel, false);
-            crate::dashboard::dashboard_set_visible(self.flight_slot, true);
+            let reminder_visible = self.reminders.borrow().current.is_some();
+            crate::dashboard::dashboard_set_visible(self.reminder_label, reminder_visible);
+            crate::dashboard::dashboard_set_visible(self.flight_slot, !reminder_visible);
             lv_display_trigger_activity(ptr::null_mut());
             let target = self.return_screen.take().unwrap_or(self.dashboard);
             if target != lv_screen_active() {
@@ -432,6 +497,13 @@ unsafe extern "C" fn tap_face(event: Widget) {
             return;
         }
         let Some(pressed) = pressed else { return };
+        if let Some(event) = face.reminders.borrow_mut().open() {
+            face.clear_touch();
+            face.return_screen.set(Some(face.screen));
+            let details = format!("{}\n{}", clock_time(event.start), event.title);
+            face.message(&CString::new(details).unwrap());
+            return;
+        }
         if now.wrapping_sub(pressed) > DOUBLE_TAP_MS {
             face.dismiss();
             return;
@@ -638,12 +710,18 @@ fn draw_glasses(layer: Widget) {
     }
 }
 
+fn cup_height(elapsed: u32) -> u32 {
+    elapsed
+        .min(COFFEE_MS.saturating_sub(elapsed))
+        .min(CUP_TRAVEL_MS)
+}
+
 fn draw_coffee(layer: Widget, elapsed: u32, gaze: i32) {
     // Lift the mug to the mouth, pause for a sip, then lower it again.
-    let lift = elapsed.min(COFFEE_MS.saturating_sub(elapsed)).min(480) as i32;
-    let x = 308 - 68 * lift / 480;
-    let rim = 356 - 62 * lift / 480;
-    if lift == 480 {
+    let lift = cup_height(elapsed) as i32;
+    let x = 308 - 68 * lift / CUP_TRAVEL_MS as i32;
+    let rim = 356 - 62 * lift / CUP_TRAVEL_MS as i32;
+    if lift == CUP_TRAVEL_MS as i32 {
         for cx in [160, 320] {
             smile(layer, cx, 197, -12);
         }

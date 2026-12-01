@@ -1,11 +1,12 @@
 use super::{
-    Feed, KEYS, MAX_FEEDS, Nvs, download,
+    Feed, KEYS, MAX_FEEDS, Nvs, clock_time, download,
     ical::{Agenda, Event, vilnius},
     load_feed, setup,
 };
 use crate::{
     dashboard::{Widget, dashboard_group, dashboard_label, dashboard_set_visible},
     device::{seconds, spawn, vTaskDelete, with_display},
+    face::Face,
     lvgl::*,
     pairing::Session,
     server_settings::button,
@@ -36,11 +37,18 @@ unsafe extern "C" {
 }
 struct Source {
     feed: Feed,
-    agenda: Option<Agenda>,
+    agenda: Option<(NaiveDate, Agenda)>,
     failed: bool,
     next: i64,
 }
 impl Source {
+    fn today(&self, day: Option<NaiveDate>) -> Option<&Agenda> {
+        self.agenda
+            .as_ref()
+            .filter(|(date, _)| Some(*date) == day)
+            .map(|(_, agenda)| agenda)
+    }
+
     fn new(feed: Feed) -> Self {
         Self {
             feed,
@@ -52,6 +60,7 @@ impl Source {
 }
 
 pub(crate) struct Calendar {
+    face: &'static Face,
     dashboard: Widget,
     management: Widget,
     setup_screen: Widget,
@@ -73,7 +82,7 @@ pub(crate) struct Calendar {
     dirty: bool,
 }
 
-pub(crate) unsafe fn install(home: Widget) -> *mut Calendar {
+pub(crate) unsafe fn install(home: Widget, face: &'static Face) -> *mut Calendar {
     unsafe {
         let settings = lv_obj_get_child(lv_obj_get_parent(home), 1);
         let entry = button(settings, 24, 256, 432, c"Calendar");
@@ -114,6 +123,7 @@ pub(crate) unsafe fn install(home: Widget) -> *mut Calendar {
         let sources =
             core::array::from_fn(|i| nvs.as_ref().and_then(|n| load_feed(n, i)).map(Source::new));
         let model = Box::into_raw(Box::new(Calendar {
+            face,
             dashboard: lv_obj_get_screen(home),
             management,
             setup_screen,
@@ -218,11 +228,6 @@ unsafe extern "C" fn forget(e: Widget) {
     }
 }
 
-fn clock_time(t: NaiveDateTime) -> String {
-    let t = vilnius(t);
-    format!("{:02}:{:02}", t.hour(), t.minute())
-}
-
 impl Calendar {
     pub(super) fn connect(
         &mut self,
@@ -244,7 +249,7 @@ impl Calendar {
         }
         let mut source = Source::new(f);
         if self.day == Some(day) {
-            source.agenda = Some(agenda);
+            source.agenda = Some((day, agenda));
             source.next = seconds() + 900;
         }
         self.sources[i] = Some(source);
@@ -263,23 +268,24 @@ impl Calendar {
                 set(self.names[i], "");
                 continue;
             };
+            let agenda = s.today(self.day);
             let status = if !self.online {
                 "Offline"
             } else if s.failed {
                 "Refresh failed"
-            } else if s.agenda.is_none() {
+            } else if agenda.is_none() {
                 "Syncing"
             } else {
                 "Connected"
             };
             set(self.names[i], &format!("{}\n{status}", s.feed.name));
-            if let Some(a) = &s.agenda {
+            if let Some(a) = agenda {
                 events.extend(a.events.iter().map(|e| (e, s.feed.name.as_str())));
                 if a.incomplete {
                     let _ = writeln!(messages, "{}: some entries unsupported", s.feed.name);
                 }
             }
-            if s.failed || s.agenda.is_none() {
+            if s.failed || agenda.is_none() {
                 let _ = writeln!(messages, "{}: {status}", s.feed.name);
             }
         }
@@ -294,16 +300,16 @@ impl Calendar {
 
     pub(crate) fn tick(&mut self, online: bool, clock_ready: bool) {
         let now = seconds();
-        let minute = clock_ready
+        let utc = clock_ready
             .then(|| unsafe { time(ptr::null_mut()) })
-            .and_then(|t| DateTime::from_timestamp(t.div_euclid(60) * 60, 0))
+            .and_then(|t| DateTime::from_timestamp(t, 0))
             .map(|t| t.naive_utc());
+        let minute = utc.and_then(|t| t.with_second(0));
         let day = minute.map(|t| vilnius(t).date());
         if self.online != online || self.day != day {
             for s in self.sources.iter_mut().flatten() {
                 s.next = 0;
                 if self.day != day {
-                    s.agenda = None;
                     s.failed = false;
                 }
             }
@@ -334,6 +340,15 @@ impl Calendar {
             self.dirty = false;
             self.render();
         }
+        let cached = self
+            .sources
+            .iter()
+            .flatten()
+            .filter_map(|s| s.agenda.as_ref());
+        self.face.update_reminder(
+            utc,
+            cached.flat_map(|(_, a)| a.events.iter().chain(&a.after_midnight)),
+        );
         let Some(day) = day.filter(|_| online && !self.fetching) else {
             return;
         };
@@ -447,7 +462,7 @@ extern "C" fn fetch(arg: *mut c_void) {
             }
             s.failed = result.is_err();
             if let Ok(a) = result {
-                s.agenda = Some(a);
+                s.agenda = Some((job.day, a));
             }
             s.next = if ui.online {
                 seconds() + if s.failed { 60 } else { 900 }
@@ -468,6 +483,7 @@ mod tests {
         let day = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
         let at = |h| day.and_hms_opt(h, 0, 0).unwrap();
         let event = |name: &str, a, b, all_day| Event {
+            uid: None,
             title: name.into(),
             start: at(a),
             end: at(b),
