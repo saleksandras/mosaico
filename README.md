@@ -1,6 +1,14 @@
 # Mosaic
 
+Mosaic is a touchscreen companion for the ESP-Mosaico. The screenshots show the firmware running in a 480 × 480 display simulator with sample data.
+
+## Face and motion
+
 Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. **Double-tap** the same spot on the face to give it a coffee. It raises a steaming mug, closes its eyes for a sip, and smiles as it lowers the cup. **Tap once** to open the dashboard. Swipe **down** from the dashboard, Breathing, or camera preview to return directly to the face. The face also returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
+
+| On startup | Double-tap for coffee | Shake for dizzy eyes |
+| --- | --- | --- |
+| ![Mosaic winking under its beanie and glasses](docs/screenshots/face.png) | ![Mosaic closing its eyes to sip from a steaming mug](docs/screenshots/coffee.png) | ![Mosaic with spinning eyes and a downturned mouth](docs/screenshots/shake.png) |
 
 While the face is showing, the BMI270 accelerometer lets you interact with it in three ways.
 
@@ -8,29 +16,53 @@ While the face is showing, the BMI270 accelerometer lets you interact with it in
 - **Shake for a dizzy face.** Give Mosaic a quick back-and-forth shake. Its eyes spin and its mouth turns down for about 2.4 seconds after the last shake.
 - **Pick it up for a grin.** Leave Mosaic flat and still on a table for at least 1.2 seconds, then lift it. The eyes widen and the face grins. A very slow, level lift can go unnoticed because Mosaic detects pickup from changes in acceleration or tilt.
 
+## Breathing
+
 Swipe **left** from the face or weather dashboard to open **Breathing**. Rest Mosaic on your chest with the screen facing outward. When **Tap to start** appears, tap anywhere, then breathe out and let the board settle for a second. As the **Motion** number rises, the screen shows **Inhaling** and the face expands. As it falls, the screen shows **Exhaling** and the face relaxes. A sustained change of 3 mg from the recent low or high is enough to switch direction, so an inhale from 0 to 10 mg is visible. When the reading stays steady, the screen shows **No clear movement**.
+
+| Inhaling | Exhaling |
+| --- | --- |
+| ![Breathing face expanded with a motion reading of 14 mg](docs/screenshots/inhale.png) | ![Breathing face relaxed with a motion reading of 2 mg](docs/screenshots/exhale.png) |
 
 The speaker says **“Inhaling”** or **“Exhaling”** once when the corresponding label appears, so you can follow a seated session without looking down. Both words play offline. Calibration and unclear readings are silent.
 
 The live number is in milli-g (1 mg = 0.001 g of acceleration). Automatic tracking uses the largest change on any axis from your resting exhale. If the labels run backwards or you change position, tap for guided calibration. Follow the face through one slow inhale and exhale so Mosaic learns the axis and direction for that placement. Swipe **right** to return.
 
+## Camera and gallery
+
 Swipe **right** on the face or weather dashboard to open a full-screen live camera preview. Mosaic checks for the camera module in the **left expansion slot (H2)** each time. If the module is unavailable, the screen explains why. Swipe **left** to close the preview and return to where you started. Power off the board before attaching or removing the camera.
+
+| Camera preview with a test pattern | The same frame in the gallery |
+| --- | --- |
+| ![Camera preview with Gallery and Capture buttons below the color bars](docs/screenshots/camera.png) | ![Gallery showing Photo 2 of 2 with Camera and Older buttons](docs/screenshots/gallery.png) |
 
 Tap **Capture** to save what you see in the preview as a 480 × 480 JPEG on the board. **Saved photo** confirms the write. Photos survive a restart and work offline. If the NAND storage needs setup, Mosaic offers **Set up** and then **Erase NAND**. Confirming erases every file on that chip. Choose **Cancel** to keep its contents.
 
 Tap **Gallery** on the camera screen to see the newest photo, even with the camera module detached. Swipe left for older photos or right for newer ones, or use **Older** and **Newer**. Tap **Camera** to resume the preview or swipe down to return to the face. If the preview fails to start, tap **Retry** to try again. Files are numbered in `/nand/mosaic-photos/` and storage capacity depends on their compressed sizes.
 
+## Voice transcription
+
 Hold the physical **AI** button on the face or weather dashboard and speak. The mouth responds to the microphone level. A quick tap briefly shows the listening face without sending a clip. Release the button to send the clip to your Mac and see the transcript beneath the face. Swipe the text to read a longer result. Tap to dismiss it or hold AI again to dictate another phrase. [Set up Whisper on your Mac](WHISPER_SERVER.md).
+
+| Hold AI and speak | Release to see the transcript |
+| --- | --- |
+| ![Listening face with five bars showing the microphone level](docs/screenshots/listening.png) | ![The transcript beneath the face reads “Remember to water the plants.”](docs/screenshots/transcript.png) |
+
+## Clock, weather, and calendar
 
 The dashboard shows the weekday, date, and a 24-hour clock. Mosaic syncs the clock over Wi-Fi and keeps time through a disconnect. After a cold start, it displays dashes until the first time sync. The board plays a 250 ms, 600 Hz tone once at startup.
 
 Connect a Google calendar in **Settings → Calendar** to see your current or next event beneath the clock. Tap the event row to open **Today**, a combined agenda for your connected calendars. [Set up Google Calendar on Mosaic](GOOGLE_CALENDAR.md).
 
+| Clock and weather | Tap the event for today's agenda | Five-minute reminder |
+| --- | --- | --- |
+| ![Dashboard at 09:25 showing a 09:30 standup and partly cloudy weather in Vilnius](docs/screenshots/dashboard.png) | ![Today lists Standup, Design review, and Lunch walk with their start times](docs/screenshots/calendar.png) | ![Mosaic's face showing “Standup in 5 min”](docs/screenshots/meeting-reminder.png) |
+
 Five minutes before a timed event, the face lowers its coffee and shows a countdown such as **Standup in 5 min**. Tap the face to see the meeting title and its start time in Vilnius. Tap again to return. The reminder can appear on the face or bring it up from the clock. While you use another screen or the microphone, it waits until you return and the event is still upcoming.
 
 When online, Mosaic fetches the outdoor temperature in °C, a condition icon, and today's high and low from [Open-Meteo](https://open-meteo.com/). It refreshes every 15 minutes. Disconnecting hides the entire weather panel and shows a crossed Wi-Fi icon in the top-right corner. The forecast and clock default to Vilnius, Lithuania. To use another location, change the city label, forecast coordinates and time zone, and clock time-zone rule in `main/weather.rs`.
 
-### Nearby planes
+## Nearby planes
 
 Connect Mosaic to Wi-Fi and open **Settings → Nearby planes → Set location and radius**. Scan the QR code from a phone on the same Wi-Fi. Enter the device’s latitude and longitude in decimal degrees and a radius from 1 to 25 km (default 5 km). **Preview bounds** shows the four OpenSky parameters for those coordinates without saving or calling OpenSky. Tap **Save settings**, then **Enable checks** on Mosaic. The board keeps your coordinates, radius, and enabled setting across restarts and upgrades.
 
@@ -42,15 +74,23 @@ For example, central Vilnius at **54.6872, 25.2797** with a **5 km** radius prod
 
 Mosaic checks the actual horizontal distance before showing an airborne aircraft. The face shows its callsign (or ICAO24 address), distance and, when available, the route as airport codes such as `VNO to RIX`. Tap the face to see **From** and **To**, with place names when the display font supports them, plus aircraft category and altitude. Multiple matches rotate every four seconds. The weather panel returns when the area clears, all positions expire after 40 seconds, or the OpenSky request fails. [OpenSky state vector fields](https://openskynetwork.github.io/opensky-api/rest.html#all-state-vectors)
 
+| Nearby flight on the face | Tap for route and altitude |
+| --- | --- |
+| ![Flight BTI123 shown 3.2 km away on the VNO to RIX route](docs/screenshots/plane-alert.png) | ![Flight details showing Vilnius to Riga and an altitude of 920 m](docs/screenshots/nearby-plane.png) |
+
 Mosaic looks up a nearby flight’s callsign in adsbdb in the background. The airports are the published route for that callsign and can differ from the actual flight, for example during a diversion. Flights without a match show **Route unavailable**. The device caches successful lookups for six hours and unknown callsigns for one hour. [adsbdb callsign API](https://www.adsbdb.com/)
 
 Mosaic plays a short chime the first time it detects each nearby flight. It remembers the aircraft address and callsign for 18 hours after the last sighting, including gaps in coverage. When a callsign is missing, Mosaic uses the aircraft address. The 128 most recently seen alerted flights are remembered across restarts.
 
 Checks start immediately when enabled and online, then run every **120 seconds** when quiet and **30 seconds** after a nearby detection. Mosaic uses anonymous OpenSky access. The quota is **400 credits per day per IP**, and a small rectangle costs one credit per request. At two-minute intervals, 400 checks cover roughly **13 hours 20 minutes**. Nearby traffic or other devices sharing the IP can use the quota sooner. Mosaic pauses on a rate limit and retries after the delay OpenSky returns. [OpenSky API credits](https://openskynetwork.github.io/opensky-api/rest.html#api-credits)
 
-### Wi-Fi
+## Wi-Fi
 
 Swipe up from Home to open **Settings**. Tap **Wi-Fi** to scan nearby networks, choose one, and enter its password if prompted. The picker has a **Back** button to return to Settings. Swipe down from Settings to return home.
+
+| Swipe up for Settings | Tap Wi-Fi to choose a network |
+| --- | --- |
+| ![Settings with Wi-Fi, Transcription server, Calendar, and Nearby planes](docs/screenshots/settings.png) | ![Wi-Fi picker connected to Mosaic Lab with password-protected and open networks listed](docs/screenshots/wifi.png) |
 
 Mosaic remembers the last network that gave it an IP address and tries to reconnect in the background at startup. If that network is out of range, open **Settings → Wi-Fi** to choose another. A failed connection keeps your previously saved network.
 
