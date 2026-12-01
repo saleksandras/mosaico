@@ -1,5 +1,7 @@
 use super::{
-    NEARBY_INTERVAL_SECS, Plane, QUIET_INTERVAL_SECS, api, routes,
+    NEARBY_INTERVAL_SECS, Plane, QUIET_INTERVAL_SECS,
+    alerts::History,
+    api, routes,
     settings::{self, Config},
 };
 use crate::{
@@ -47,6 +49,7 @@ pub(crate) struct Flights {
     planes: Vec<Plane>,
     routes: routes::Cache,
     route_fetching: bool,
+    alert_history: Option<History>,
     rotation_started: i64,
     displayed: Option<usize>,
 }
@@ -103,6 +106,7 @@ pub(crate) unsafe fn install(home: Widget, face_slot: Widget) -> *mut Flights {
             planes: Vec::new(),
             routes: routes::Cache::default(),
             route_fetching: false,
+            alert_history: None,
             rotation_started: 0,
             displayed: None,
         }));
@@ -420,13 +424,37 @@ struct Fetch {
     generation: u32,
     ui: *mut Flights,
 }
+
+impl Fetch {
+    fn announce(&self, history: Option<History>, planes: Vec<Plane>) -> History {
+        let now = api::utc();
+        let mut history = history.unwrap_or_else(|| History::load(now));
+        history.expire(now);
+        for plane in planes {
+            if history.was_announced(&plane.icao24, plane.callsign.as_deref(), now) {
+                continue;
+            }
+            let played = crate::audio::play_flight_alert(|| unsafe {
+                with_display(self.ui, |ui| {
+                    ui.generation == self.generation && plane.expires > api::utc()
+                }) == Some(true)
+            });
+            if played {
+                history.record(plane.icao24, plane.callsign, now);
+            }
+        }
+        history.save(now);
+        history
+    }
+}
+
 extern "C" fn fetch(arg: Widget) {
     {
         let job = unsafe { Box::from_raw(arg.cast::<Fetch>()) };
         let result = api::fetch(&job.config);
         unsafe {
+            let mut alerts = None;
             with_display(job.ui, |ui| {
-                ui.fetching = false;
                 let now = seconds();
                 if let Err(error) = &result
                     && error.status == Some(429)
@@ -455,6 +483,7 @@ extern "C" fn fetch(arg: Widget) {
                         ui.planes = planes;
                         if !ui.planes.is_empty() {
                             ui.displayed = None;
+                            alerts = Some((ui.alert_history.take(), ui.planes.clone()));
                         }
                         ui.next = now + interval;
                     }
@@ -465,6 +494,14 @@ extern "C" fn fetch(arg: Widget) {
                     }
                 }
                 ui.render(now);
+            });
+            // Keep the fetch in flight until playback and persistence finish. Neither holds LVGL.
+            let history = alerts.map(|(history, planes)| job.announce(history, planes));
+            with_display(job.ui, |ui| {
+                if history.is_some() {
+                    ui.alert_history = history;
+                }
+                ui.fetching = false;
             });
         }
     }

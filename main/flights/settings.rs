@@ -32,10 +32,8 @@ impl Config {
     }
     pub fn load() -> Option<Self> {
         // Retain settings on upgrade and discard the previous provider's token.
-        let mut buf = [0; 1024];
-        let mut saved: serde_json::Value =
-            serde_json::from_slice(Nvs::open(c"mosaic_flights", false)?.read(c"config", &mut buf)?)
-                .ok()?;
+        let bytes = Nvs::open(c"mosaic_flights", false)?.read(c"config")?;
+        let mut saved: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
         let had_token = saved.as_object_mut()?.remove("token").is_some();
         let config: Self = serde_json::from_value(saved).ok()?;
         config.validate().ok()?;

@@ -44,6 +44,8 @@ Mosaic checks the actual horizontal distance before showing an airborne aircraft
 
 Mosaic looks up a nearby flight’s callsign in adsbdb in the background. The airports are the published route for that callsign and can differ from the actual flight, for example during a diversion. Flights without a match show **Route unavailable**. The device caches successful lookups for six hours and unknown callsigns for one hour. [adsbdb callsign API](https://www.adsbdb.com/)
 
+Mosaic plays a short chime the first time it detects each nearby flight. It remembers the aircraft address and callsign for 18 hours after the last sighting, including gaps in coverage. When a callsign is missing, Mosaic uses the aircraft address. The 128 most recently seen alerted flights are remembered across restarts.
+
 Checks start immediately when enabled and online, then run every **120 seconds** when quiet and **30 seconds** after a nearby detection. Mosaic uses anonymous OpenSky access. The quota is **400 credits per day per IP**, and a small rectangle costs one credit per request. At two-minute intervals, 400 checks cover roughly **13 hours 20 minutes**. Nearby traffic or other devices sharing the IP can use the quota sooner. Mosaic pauses on a rate limit and retries after the delay OpenSky returns. [OpenSky API credits](https://openskynetwork.github.io/opensky-api/rest.html#api-credits)
 
 ### Wi-Fi

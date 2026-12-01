@@ -1,3 +1,4 @@
+mod alerts;
 mod api;
 mod routes;
 mod settings;
@@ -83,6 +84,7 @@ impl Location {
     }
 }
 
+#[derive(Clone)]
 struct Plane {
     icao24: String,
     callsign: Option<String>,
@@ -142,7 +144,7 @@ impl Plane {
                     && s.bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b' ' || b == b'-')
             })
-            .map(String::from);
+            .map(str::to_ascii_uppercase);
         let category = match row.get(17).and_then(Value::as_u64) {
             Some(2) => Some("Light aircraft"),
             Some(3) => Some("Small aircraft"),

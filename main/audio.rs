@@ -76,6 +76,17 @@ pub(super) fn lock_codec(timeout_ms: c_int) -> Option<CodecGuard> {
         .then(|| CodecGuard(mutex))
 }
 
+// Called on the flight worker. A voice recording can hold the codec for 15 seconds.
+pub(super) fn play_flight_alert(still_nearby: impl Fn() -> bool) -> bool {
+    if !still_nearby() {
+        return false;
+    }
+    let Some(_codec) = lock_codec(16_000) else {
+        return false;
+    };
+    still_nearby() && unsafe { crate::play_tone(120).1 }
+}
+
 impl Drop for CodecGuard {
     fn drop(&mut self) {
         unsafe {
@@ -121,7 +132,8 @@ extern "C" fn player(_: Handle) {
 }
 
 fn play(clip: &[u8]) -> Option<u32> {
-    let _codec = lock_codec(0)?;
+    // A flight tone and its DMA tail take about 320 ms.
+    let _codec = lock_codec(400)?;
     let speaker = unsafe { board_open_speaker(16_000, 45) };
     if speaker.is_null() {
         return None;
