@@ -137,8 +137,7 @@ unsafe extern "C" {
 use crate::device::Nvs;
 
 fn load_feed(nvs: &Nvs, slot: usize) -> Option<Feed> {
-    let mut buf = [0u8; 1024];
-    let f: Feed = serde_json::from_slice(nvs.read(KEYS[slot], &mut buf)?).ok()?;
+    let f: Feed = serde_json::from_slice(&nvs.read(KEYS[slot])?).ok()?;
     Feed::new(&f.name, &f.url).ok()
 }
 
