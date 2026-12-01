@@ -20,6 +20,7 @@ pub(super) struct Agenda {
     pub events: Vec<Event>,
     pub after_midnight: Vec<Event>,
     pub incomplete: bool,
+    pub calendar_name: Option<String>,
 }
 
 fn last_sunday(year: i32, month: u32) -> NaiveDateTime {
@@ -69,6 +70,16 @@ fn unfold(data: &mut [u8]) -> Option<&str> {
         read += 1;
         written += 1;
     }
+    // Normalize only protocol tokens. Titles, IDs and TZID values keep their case.
+    for line in data[..written].split_mut(|&b| b == b'\n') {
+        if let Some(pos) = line.iter().position(|&b| matches!(b, b':' | b';')) {
+            let (key, rest) = line.split_at_mut(pos);
+            key.make_ascii_uppercase();
+            if rest[0] == b':' && matches!(&*key, b"BEGIN" | b"END" | b"RRULE" | b"STATUS") {
+                rest[1..].make_ascii_uppercase();
+            }
+        }
+    }
     core::str::from_utf8(&data[..written]).ok()
 }
 
@@ -90,6 +101,14 @@ fn value<'a>(block: &'a str, key: &str) -> Option<&'a str> {
     block
         .lines()
         .find_map(|line| property(line, key).map(|(_, v)| v))
+}
+fn parameter<'a>(params: &'a str, key: &str) -> Option<&'a str> {
+    params
+        .split(';')
+        .skip(1)
+        .filter_map(|p| p.split_once('='))
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v.trim_matches('"'))
 }
 fn offset(value: &str) -> Option<Duration> {
     let hour: i64 = value.get(1..3)?.parse().ok()?;
@@ -207,11 +226,7 @@ impl<'a> Stamp<'a> {
         let zone = if val.ends_with('Z') {
             "UTC"
         } else {
-            params
-                .split(';')
-                .find_map(|p| p.strip_prefix("TZID="))
-                .unwrap_or("")
-                .trim_matches('"')
+            parameter(params, "TZID").unwrap_or("")
         };
         Some(Self {
             wall: datetime(val)?,
@@ -309,6 +324,56 @@ fn title(raw: &str) -> String {
     }
 }
 
+fn busy_period(period: &str) -> Option<(NaiveDateTime, NaiveDateTime)> {
+    let (begin, end) = period.split_once('/')?;
+    let begin = datetime(begin.strip_suffix('Z')?)?;
+    let end = if let Some(utc) = end.strip_suffix('Z') {
+        datetime(utc)?
+    } else {
+        let Span::Nominal { days, seconds } = Span::duration(end)? else {
+            return None;
+        };
+        begin
+            .checked_add_signed(Duration::try_days(days)?)?
+            .checked_add_signed(Duration::try_seconds(seconds)?)?
+    };
+    (end > begin).then_some((begin, end))
+}
+
+fn add_busy_periods(text: &str, from: NaiveDateTime, to: NaiveDateTime, agenda: &mut Agenda) {
+    let mut windows = blocks(text, "\nBEGIN:VFREEBUSY\n", "\nEND:VFREEBUSY").peekable();
+    if windows.peek().is_none() {
+        return;
+    }
+    let mut seen: BTreeSet<_> = agenda
+        .events
+        .iter()
+        .map(|event| (event.start, event.end))
+        .collect();
+    for block in windows {
+        for (params, periods) in block.lines().filter_map(|line| property(line, "FREEBUSY")) {
+            if parameter(params, "FBTYPE").is_some_and(|kind| kind.eq_ignore_ascii_case("FREE")) {
+                continue;
+            }
+            for period in periods.split(',') {
+                let Some((start, end)) = busy_period(period) else {
+                    agenda.incomplete = true;
+                    continue;
+                };
+                if start < to && end > from && seen.insert((start, end)) {
+                    agenda.events.push(Event {
+                        uid: None,
+                        title: "Busy".into(),
+                        all_day: false,
+                        start,
+                        end,
+                    });
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn parse(data: &mut [u8], day: NaiveDate) -> Option<Agenda> {
     let text = unfold(data)?.trim_end();
     if !text.starts_with("BEGIN:VCALENDAR\n") || !text.ends_with("\nEND:VCALENDAR") {
@@ -328,7 +393,15 @@ pub(super) fn parse(data: &mut [u8], day: NaiveDate) -> Option<Agenda> {
             overrides.insert((uid, id));
         }
     }
-    let mut agenda = Agenda::default();
+    let header = text
+        .split_once("\nBEGIN:")
+        .map_or(text, |(header, _)| header);
+    let mut agenda = Agenda {
+        calendar_name: value(header, "X-WR-CALNAME")
+            .filter(|s| !s.trim().is_empty())
+            .map(title),
+        ..Agenda::default()
+    };
     let midnight = day.and_time(NaiveTime::MIN);
     let from = local_utc(midnight);
     let next_midnight = local_utc(midnight + Duration::days(1));
@@ -435,6 +508,7 @@ pub(super) fn parse(data: &mut [u8], day: NaiveDate) -> Option<Agenda> {
             }
         }
     }
+    add_busy_periods(text, from, to, &mut agenda);
     agenda.after_midnight = agenda
         .events
         .extract_if(.., |e| e.start >= next_midnight)
@@ -456,6 +530,25 @@ mod tests {
     }
     fn event(fields: &str) -> String {
         format!("BEGIN:VEVENT\n{fields}\nEND:VEVENT")
+    }
+
+    #[test]
+    fn reads_mixed_case_events_with_google_dates_and_folded_lines() {
+        let mut feed = b"BEGIN:VCALENDAR\r\nX-WR-CALNAME:Studio\r\nBegin:VEvent\r\nDtStart;TzId=Europe/Vilnius:20261130T093000\r\nDtEnd;TzId=Europe/Vilnius:20261130T100000\r\nSummary:Plan\r\n ning\r\nEnd:VEvent\r\nEND:VCALENDAR\r\n".to_vec();
+        let a = parse(&mut feed, datetime("20261130").unwrap().date()).unwrap();
+        assert_eq!(a.events.len(), 1);
+        assert_eq!(a.events[0].title, "Planning");
+        assert_eq!(a.events[0].start, datetime("20261130T073000Z").unwrap());
+    }
+
+    #[test]
+    fn shows_busy_periods_for_today_without_inventing_meeting_details() {
+        let body = "BEGIN:VFREEBUSY\nDTSTART:20261101T000000Z\nDTEND:20261201T000000Z\nFREEBUSY:20261129T214500Z/20261129T221500Z,20261130T110000Z/PT30M\nFREEBUSY;FBTYPE=FREE:20261130T130000Z/20261130T140000Z\nFREEBUSY:20261130T220000Z/20261130T230000Z\nEND:VFREEBUSY";
+        let a = agenda("20261130", body);
+        assert!(!a.incomplete);
+        assert_eq!(a.events.len(), 2);
+        assert_eq!(a.events[0].title, "Busy");
+        assert_eq!(a.events[1].end, datetime("20261130T113000Z").unwrap());
     }
 
     #[test]

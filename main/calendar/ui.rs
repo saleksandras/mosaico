@@ -182,7 +182,14 @@ unsafe extern "C" fn home_screen(e: Widget) {
 }
 unsafe extern "C" fn open_today(e: Widget) {
     unsafe {
-        lv_screen_load((*model(e)).today);
+        let ui = &mut *model(e);
+        // Refresh on opening the agenda so changes since the background sync appear here.
+        if ui.online {
+            for source in ui.sources.iter_mut().flatten() {
+                source.next = 0;
+            }
+        }
+        lv_screen_load(ui.today);
     }
 }
 unsafe extern "C" fn pair(e: Widget) {
@@ -290,7 +297,18 @@ impl Calendar {
             }
         }
         events.sort_by_key(|(e, _)| (!e.all_day, e.start));
-        let (preview, list) = agenda_text(&events, self.minute, &messages, self.online);
+        let (preview, mut list) = agenda_text(&events, self.minute, &messages, self.online);
+        if events.is_empty()
+            && let Some(day) = self.day
+        {
+            let _ = write!(list, "\n\n{day} · Vilnius");
+            for source in self.sources.iter().flatten() {
+                if let Some(agenda) = source.today(self.day) {
+                    let name = agenda.calendar_name.as_deref().unwrap_or(&source.feed.name);
+                    let _ = write!(list, "\n{name}");
+                }
+            }
+        }
         set(self.preview, &preview);
         set(self.agenda_label, &list);
         unsafe {

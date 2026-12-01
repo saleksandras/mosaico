@@ -22,12 +22,13 @@ If the secret address is missing from a work or school calendar, your Google Wor
 
 Return to the clock dashboard. The row beneath the clock shows the current or next timed event. When only all-day events remain, it shows an all-day title. Tap the row to open **Today**. All-day events appear first, followed by timed events in Vilnius time. Each entry shows its calendar name. Scroll for later events and tap **Back** to return to the clock.
 
-Mosaic refreshes every 15 minutes, on Wi-Fi reconnection, and when the local date changes. If Wi-Fi drops, **Today** keeps the last successful results for the current day and marks them offline. Calendar connections survive a restart. Event titles are fetched again after the clock syncs.
+Mosaic fetches the latest events when you open **Today** while online. It also refreshes every 15 minutes, on Wi-Fi reconnection, and when the local date changes. If Wi-Fi drops, **Today** keeps the last successful results for the current day and marks them offline. Calendar connections survive a restart. Event titles are fetched again after the clock syncs.
 
 ## Troubleshooting
 
 | What you see | What to do |
 | --- | --- |
+| **No events today**, but Google shows meetings | Tap the calendar row beneath the clock. The empty agenda shows the Vilnius date and the calendar names from the feeds when available. Open a missing event in Google Calendar and check which calendar it belongs to. If that calendar is missing from Mosaic, add its own iCal link in **Settings → Calendar**. A feed that includes only busy time slots shows those slots as **Busy**. |
 | The setup address doesn’t open | Check that both devices use the same Wi-Fi and that the network allows devices to reach each other. Open **Add calendar** again for a fresh address and copy the full URL, including its port and final code. |
 | The browser rejects the link | Copy the full address ending in `/basic.ics` from **Integrate calendar**. Mosaic accepts both the secret and public iCal fields. |
 | **Could not download this public feed** | Open the public iCal URL in a private browser window while signed out. If you cannot download it there, use the calendar’s secret iCal address for Mosaic. You can keep your existing sharing settings. |
