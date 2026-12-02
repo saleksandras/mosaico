@@ -4,7 +4,7 @@ Mosaic is a touchscreen companion for the ESP-Mosaico. The screenshots show the 
 
 ## Face and motion
 
-Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. **Double-tap** the same spot on the face to give it a coffee. It raises a steaming mug, closes its eyes for a sip, and smiles as it lowers the cup. **Tap once** to open the dashboard. Swipe **down** from the dashboard, Breathing, or camera preview to return directly to the face. The face also returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
+Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. **Double-tap** the same spot on the face to give it a coffee. It raises a steaming mug, closes its eyes for a sip, and smiles as it lowers the cup. **Tap once** to open the dashboard. Swipe **down** from the dashboard, Angle match, Breathing, or camera preview to return directly to the face. The face also returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
 
 | On startup | Double-tap for coffee | Shake for dizzy eyes |
 | --- | --- | --- |
@@ -16,9 +16,19 @@ While the face is showing, the BMI270 accelerometer lets you interact with it in
 - **Shake for a dizzy face.** Give Mosaic a quick back-and-forth shake. Its eyes spin and its mouth turns down for about 2.4 seconds after the last shake.
 - **Pick it up for a grin.** Leave Mosaic flat and still on a table for at least 1.2 seconds, then lift it. The eyes widen and the face grins. A very slow, level lift can go unnoticed because Mosaic detects pickup from changes in acceleration or tilt.
 
+## Angle match
+
+Swipe **left once** from the face or weather dashboard to play. The game uses the BMI270 accelerometer to measure your tilt. Hold Mosaic upright with the screen facing you and turn it like a steering wheel. Lower the right edge for a positive angle or the left edge for a negative one.
+
+Line up the blue horizon with the two dots. It turns orange when you reach the target. Hold within **2° for one second** to advance. The three targets are **40°**, **−25°**, and **15°**. After the last one, tap to play again.
+
+![Angle match showing a live tilt of 15° and two dots marking the 40° target](docs/screenshots/angle-match.png)
+
+Swipe **left** at any point to open Breathing. Swipe **right** to return to the face or dashboard where you started.
+
 ## Breathing
 
-Swipe **left** from the face or weather dashboard to open **Breathing**. Rest Mosaic on your chest with the screen facing outward. When **Tap to start** appears, tap anywhere, then breathe out and let the board settle for a second. As the **Motion** number rises, the screen shows **Inhaling** and the face expands. As it falls, the screen shows **Exhaling** and the face relaxes. A sustained change of 3 mg from the recent low or high is enough to switch direction, so an inhale from 0 to 10 mg is visible. When the reading stays steady, the screen shows **No clear movement**.
+Swipe **left twice** from the face or weather dashboard to open **Breathing**. Rest Mosaic on your chest with the screen facing outward. When **Tap to start** appears, tap anywhere, then breathe out and let the board settle for a second. As the **Motion** number rises, the screen shows **Inhaling** and the face expands. As it falls, the screen shows **Exhaling** and the face relaxes. A sustained change of 3 mg from the recent low or high is enough to switch direction, so an inhale from 0 to 10 mg is visible. When the reading stays steady, the screen shows **No clear movement**.
 
 | Inhaling | Exhaling |
 | --- | --- |
@@ -26,7 +36,7 @@ Swipe **left** from the face or weather dashboard to open **Breathing**. Rest Mo
 
 The speaker says **“Inhaling”** or **“Exhaling”** once when the corresponding label appears, so you can follow a seated session without looking down. Both words play offline. Calibration and unclear readings are silent.
 
-The live number is in milli-g (1 mg = 0.001 g of acceleration). Automatic tracking uses the largest change on any axis from your resting exhale. If the labels run backwards or you change position, tap for guided calibration. Follow the face through one slow inhale and exhale so Mosaic learns the axis and direction for that placement. Swipe **right** to return.
+The live number is in milli-g (1 mg = 0.001 g of acceleration). Automatic tracking uses the largest change on any axis from your resting exhale. If the labels run backwards or you change position, tap for guided calibration. Follow the face through one slow inhale and exhale so Mosaic learns the axis and direction for that placement. Swipe **right** to return to Angle match.
 
 ## Camera and gallery
 
