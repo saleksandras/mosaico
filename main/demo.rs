@@ -2,6 +2,8 @@
 
 extern crate alloc;
 mod ai_button;
+mod angle_game;
+mod angle_screen;
 mod audio;
 mod breathing;
 mod breathing_screen;

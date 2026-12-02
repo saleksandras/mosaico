@@ -54,7 +54,7 @@ impl BreathingScreen {
             let drawing = dashboard_group(screen, 85, 156, 310, 142);
             let movement = label(333, 32, MINT);
             let back = label(431, 14, INK);
-            lv_label_set_text(back, c"Swipe right to return or down for face".as_ptr());
+            lv_label_set_text(back, c"Swipe right for Angle match or down for face".as_ptr());
             let view = Box::leak(Box::new(Self {
                 screen,
                 face,

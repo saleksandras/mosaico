@@ -1,5 +1,6 @@
 use crate::{
     ai_button,
+    angle_screen::AngleScreen,
     breathing_screen::BreathingScreen,
     calendar::{Event, ReminderChange, Reminders, clock_time},
     camera_screen::CameraScreen,
@@ -136,6 +137,7 @@ unsafe extern "C" {
 pub(crate) struct Face {
     screen: Widget,
     camera: &'static CameraScreen,
+    angle: &'static AngleScreen,
     breathing: &'static BreathingScreen,
     dashboard: Widget,
     pages: Widget,
@@ -191,10 +193,12 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
         }
         crate::dashboard::dashboard_set_visible(panel, false);
 
+        let breathing = BreathingScreen::new(screen);
         let face = Box::into_raw(Box::new(Face {
             screen,
             camera: CameraScreen::new(screen),
-            breathing: BreathingScreen::new(screen),
+            angle: AngleScreen::new(screen, breathing),
+            breathing,
             dashboard,
             pages,
             frame: Cell::new(0),
@@ -245,7 +249,7 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
         ) != 1
         {
             printf(c"mosaic: could not start face motion\n".as_ptr());
-            (*face.cast::<Face>()).breathing.unavailable();
+            (*face.cast::<Face>()).motion_unavailable();
         }
         &*face.cast::<Face>()
     }
@@ -258,7 +262,7 @@ extern "C" fn read_motion(arg: Widget) {
         unsafe {
             printf(c"mosaic: BMI270 unavailable (%d)\n".as_ptr(), status);
             if bsp_display_lock(-1) {
-                (*arg.cast::<Face>()).breathing.unavailable();
+                (*arg.cast::<Face>()).motion_unavailable();
                 bsp_display_unlock();
             }
             vTaskDelete(ptr::null_mut());
@@ -276,11 +280,14 @@ extern "C" fn read_motion(arg: Widget) {
                 let active = lv_screen_active();
                 let ambient = active == face.screen && face.return_screen.get().is_none();
                 let breathing = active == face.breathing.screen;
+                let angle = active == face.angle.screen;
                 let now = lv_tick_get();
                 if breathing && sampling {
                     face.breathing.sample(now, sample);
+                } else if angle && sampling {
+                    face.angle.sample(now, sample);
                 }
-                sampling = ambient || breathing;
+                sampling = ambient || breathing || angle;
                 let pose = if let Some(sample) = sample.filter(|_| ambient) {
                     tracker.update(now, sample)
                 } else {
@@ -311,6 +318,11 @@ extern "C" fn read_motion(arg: Widget) {
 }
 
 impl Face {
+    fn motion_unavailable(&self) {
+        self.breathing.unavailable();
+        self.angle.sample(0, None);
+    }
+
     pub(crate) fn update_reminder<'a>(
         &self,
         now: Option<NaiveDateTime>,
@@ -541,7 +553,7 @@ unsafe extern "C" fn navigate(event: Widget) {
         if take_swipe(RIGHT) {
             face.camera.open();
         } else if take_swipe(LEFT) {
-            face.breathing.open();
+            face.angle.open();
         } else if take_swipe(DOWN) && lv_screen_active() != face.screen {
             lv_screen_load(face.screen);
         }
