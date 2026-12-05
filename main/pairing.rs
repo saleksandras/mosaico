@@ -6,7 +6,7 @@ use core::{
     ffi::{c_char, c_int, c_void},
     net::Ipv4Addr,
     ptr,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 #[repr(C)]
@@ -91,23 +91,41 @@ impl Socket {
         ))
     }
     fn reply(&self, status: &str, kind: &str, body: &str) {
-        let response = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}",
+        self.send_body(status, kind, "", body);
+    }
+    fn send_body(&self, status: &str, kind: &str, extra_headers: &str, body: &str) {
+        self.send_document(status, kind, extra_headers, body, "frame-ancestors 'none'");
+    }
+    fn send_document(
+        &self,
+        status: &str,
+        kind: &str,
+        extra_headers: &str,
+        body: &str,
+        frames: &str,
+    ) {
+        let header = format!(
+            "HTTP/1.1 {status}\r\n{extra_headers}Content-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; {frames}\r\nConnection: close\r\n\r\n",
             body.len()
         );
-        let mut bytes = response.as_bytes();
-        let deadline = seconds() + 3;
-        while !bytes.is_empty() && seconds() < deadline {
-            if !self.ready(8) {
-                continue;
+        let deadline = seconds() + 6;
+        for mut bytes in [header.as_bytes(), body.as_bytes()] {
+            while !bytes.is_empty() {
+                if seconds() >= deadline {
+                    return;
+                }
+                if !self.ready(8) {
+                    continue;
+                }
+                let n = unsafe { lwip_send(self.0, bytes.as_ptr(), bytes.len().min(4096), 8) };
+                if n <= 0 {
+                    return;
+                }
+                bytes = &bytes[n as usize..];
             }
-            let n = unsafe { lwip_send(self.0, bytes.as_ptr(), bytes.len(), 8) };
-            if n <= 0 {
-                break;
-            }
-            bytes = &bytes[n as usize..];
         }
     }
+
     fn form(&self, status: &str, page: &str, error: Option<&'static str>) {
         let alert = error
             .map(|msg| format!("<p role=\"alert\">{msg}</p>"))
@@ -117,17 +135,32 @@ impl Socket {
 }
 pub(crate) struct Session {
     pub url: String,
-    pub expires: i64,
+    opened: AtomicU32,
     pub closed: AtomicBool,
 }
 impl Session {
     pub fn active(&self) -> bool {
-        seconds() < self.expires && !self.closed.load(Ordering::Acquire)
+        let opened = self.opened.load(Ordering::Acquire);
+        (seconds() as u32).wrapping_sub(opened) < 300 && !self.closed.load(Ordering::Acquire)
+    }
+    pub fn renew(&self) {
+        self.opened.store(seconds() as u32, Ordering::Release);
     }
 }
 pub(crate) enum Submission {
+    Csv {
+        filename: &'static str,
+        data: String,
+    },
     Preview(String),
+    Readings(String),
+    Redirect(&'static str),
     Saved,
+}
+
+enum Page {
+    Cached(String),
+    Live,
 }
 
 struct Server<F> {
@@ -135,7 +168,7 @@ struct Server<F> {
     host: String,
     path: String,
     session: Arc<Session>,
-    page: String,
+    page: Page,
     success: &'static str,
     submit: F,
 }
@@ -143,13 +176,32 @@ pub(crate) fn start<F>(page: String, success: &'static str, submit: F) -> Option
 where
     F: Fn(&[u8], &Session) -> Result<Submission, &'static str> + 'static,
 {
+    serve_page(Page::Cached(page), success, move |req, session| {
+        let Request::Submit(data) = req else {
+            return Err("Use the form on Mosaic.");
+        };
+        submit(data, session)
+    })
+}
+
+pub(crate) fn start_live<F>(handle: F) -> Option<Arc<Session>>
+where
+    F: Fn(Request, &Session) -> Result<Submission, &'static str> + 'static,
+{
+    serve_page(Page::Live, "", handle)
+}
+
+fn serve_page<F>(page: Page, success: &'static str, submit: F) -> Option<Arc<Session>>
+where
+    F: Fn(Request, &Session) -> Result<Submission, &'static str> + 'static,
+{
     let (listener, host) = Socket::bind()?;
     let path = format!("/{:08x}{:08x}", unsafe { esp_random() }, unsafe {
         esp_random()
     });
     let session = Arc::new(Session {
         url: format!("http://{host}{path}"),
-        expires: seconds() + 300,
+        opened: AtomicU32::new(seconds() as u32),
         closed: AtomicBool::new(false),
     });
     let server = Server {
@@ -179,8 +231,9 @@ pub(crate) fn decode(s: &str) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
-enum Request<'a> {
+pub(crate) enum Request<'a> {
     Page,
+    Readings,
     Submit(&'a [u8]),
 }
 fn request<'a>(
@@ -199,7 +252,14 @@ fn request<'a>(
             .find(|h| h.name.eq_ignore_ascii_case(name))
             .map(|h| h.value)
     };
-    if req.path != Some(path) || header("Host") != Some(host.as_bytes()) {
+    if header("Host") != Some(host.as_bytes()) {
+        return Err("Open the current address shown on Mosaic.");
+    }
+    if req.method == Some("GET") && req.path.and_then(|p| p.strip_suffix("?readings")) == Some(path)
+    {
+        return Ok(Some(Request::Readings));
+    }
+    if req.path != Some(path) {
         return Err("Open the current address shown on Mosaic.");
     }
     match req.method {
@@ -225,7 +285,7 @@ fn request<'a>(
         _ => Err("Use the form on Mosaic."),
     }
 }
-impl<F: Fn(&[u8], &Session) -> Result<Submission, &'static str>> Server<F> {
+impl<F: Fn(Request, &Session) -> Result<Submission, &'static str>> Server<F> {
     fn active(&self) -> bool {
         self.session.active()
     }
@@ -242,23 +302,63 @@ impl<F: Fn(&[u8], &Session) -> Result<Submission, &'static str>> Server<F> {
                 break;
             }
             used += n as usize;
-            match request(&buf[..used], &self.host, &self.path) {
+            let req = match request(&buf[..used], &self.host, &self.path) {
                 Ok(None) => continue,
-                Ok(Some(Request::Page)) => socket.form("200 OK", &self.page, None),
-                Err(msg) => socket.reply("400 Bad Request", "text/plain", msg),
-                Ok(Some(Request::Submit(body))) => match (self.submit)(body, &self.session) {
-                    Ok(Submission::Preview(page)) => {
-                        self.page = page;
-                        socket.form("200 OK", &self.page, None);
+                Ok(Some(Request::Page)) => {
+                    if let Page::Cached(page) = &self.page {
+                        socket.form("200 OK", page, None);
+                        break;
                     }
-                    Ok(Submission::Saved) => {
-                        self.session.closed.store(true, Ordering::Release);
-                        socket.reply("200 OK", "text/plain", self.success);
+                    Request::Page
+                }
+                Ok(Some(Request::Readings)) if matches!(self.page, Page::Cached(_)) => {
+                    socket.reply("404 Not Found", "text/plain", "Page unavailable.");
+                    break;
+                }
+                Ok(Some(req)) => req,
+                Err(message) => {
+                    socket.reply("400 Bad Request", "text/plain", message);
+                    break;
+                }
+            };
+            match (self.submit)(req, &self.session) {
+                Ok(Submission::Readings(html)) => {
+                    socket.send_document("200 OK", "text/html", "", &html, "frame-ancestors 'self'")
+                }
+                Ok(Submission::Preview(html)) => match &mut self.page {
+                    Page::Live => socket.send_document(
+                        "200 OK",
+                        "text/html",
+                        "",
+                        &html,
+                        "frame-src 'self'; frame-ancestors 'none'",
+                    ),
+                    Page::Cached(page) => {
+                        *page = html;
+                        socket.form("200 OK", page, None);
                     }
-                    Err(msg) if self.active() => {
-                        socket.form("422 Unprocessable Content", &self.page, Some(msg))
+                },
+                Ok(Submission::Redirect(fragment)) => socket.send_body(
+                    "303 See Other",
+                    "text/plain",
+                    &format!("Location: {}{fragment}\r\n", self.path),
+                    "",
+                ),
+                Ok(Submission::Csv { filename, data }) => socket.send_body(
+                    "200 OK",
+                    "text/csv",
+                    &format!("Content-Disposition: attachment; filename={filename}\r\n"),
+                    &data,
+                ),
+                Ok(Submission::Saved) => {
+                    self.session.closed.store(true, Ordering::Release);
+                    socket.reply("200 OK", "text/plain", self.success);
+                }
+                Err(message) => match &self.page {
+                    Page::Cached(page) if self.active() => {
+                        socket.form("422 Unprocessable Content", page, Some(message))
                     }
-                    Err(msg) => socket.reply("422 Unprocessable Content", "text/plain", msg),
+                    _ => socket.reply("422 Unprocessable Content", "text/plain", message),
                 },
             }
             break;
@@ -276,7 +376,9 @@ impl<F: Fn(&[u8], &Session) -> Result<Submission, &'static str>> Server<F> {
         }
     }
 }
-extern "C" fn serve<F: Fn(&[u8], &Session) -> Result<Submission, &'static str>>(arg: *mut c_void) {
+extern "C" fn serve<F: Fn(Request, &Session) -> Result<Submission, &'static str>>(
+    arg: *mut c_void,
+) {
     let mut server = unsafe { Box::from_raw(arg.cast::<Server<F>>()) };
     server.run();
     drop(server);
@@ -289,15 +391,22 @@ unsafe extern "C" {
     fn lv_qrcode_set_quiet_zone(obj: Widget, enabled: bool);
 }
 
+pub(crate) unsafe fn qr_code(parent: Widget, x: i32, y: i32, size: i32) -> Widget {
+    unsafe {
+        let qr = lv_qrcode_create(parent);
+        lv_qrcode_set_size(qr, size);
+        lv_qrcode_set_quiet_zone(qr, true);
+        lv_obj_set_pos(qr, x, y);
+        qr
+    }
+}
+
 pub(crate) unsafe fn setup_screen(title: &str) -> (Widget, Widget, Widget, Widget) {
     unsafe {
         let setup_screen = screen();
         let cancel = button(setup_screen, 16, 16, 94, c"Back");
         label(setup_screen, 126, 30, 335, title);
-        let qr = lv_qrcode_create(setup_screen);
-        lv_qrcode_set_size(qr, 224);
-        lv_qrcode_set_quiet_zone(qr, true);
-        lv_obj_set_pos(qr, 128, 85);
+        let qr = qr_code(setup_screen, 128, 85, 224);
         label(
             setup_screen,
             24,
@@ -313,6 +422,20 @@ pub(crate) unsafe fn setup_screen(title: &str) -> (Widget, Widget, Widget, Widge
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readings_use_only_the_active_pairing_address_and_get_method() {
+        let host = "192.168.1.42:50000";
+        let path = "/0123456789abcdef";
+        let get = format!("GET {path}?readings HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        assert!(matches!(
+            request(get.as_bytes(), host, path),
+            Ok(Some(Request::Readings))
+        ));
+        assert!(request(get.as_bytes(), host, "/expired").is_err());
+        assert!(request(get.as_bytes(), "other-host", path).is_err());
+        assert!(request(get.replace("GET", "POST").as_bytes(), host, path).is_err());
+    }
 
     #[test]
     fn reads_fragmented_browser_form_and_validates_pairing_address() {

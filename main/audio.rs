@@ -1,4 +1,7 @@
-use crate::{board_close_speaker, board_open_speaker, board_write, breathing::Phase};
+use crate::{
+    board_close_speaker, board_open_speaker, board_write,
+    breathing::{BREATHS, Phase},
+};
 use core::{
     ffi::{c_char, c_int, c_void},
     ptr,
@@ -99,10 +102,13 @@ const SILENT: u32 = 0;
 const INHALING: u32 = 1;
 const EXHALING: u32 = 2;
 
-pub(super) fn announce(phase: Option<Phase>) {
+const CALIBRATED: u32 = 3;
+
+pub(super) fn announce(previous: Option<Phase>, phase: Option<Phase>) {
     let cue = match phase {
-        Some(Phase::Inhaling) => INHALING,
-        Some(Phase::Exhaling) => EXHALING,
+        Some(Phase::LearnIn(_) | Phase::Inhaling) => INHALING,
+        Some(Phase::LearnOut(_) | Phase::Exhaling) => EXHALING,
+        Some(Phase::Still) if previous == Some(Phase::LearnOut(BREATHS)) => CALIBRATED,
         _ => SILENT,
     };
     let task = PLAYER.load(Acquire);
@@ -123,6 +129,17 @@ extern "C" fn player(_: Handle) {
     let mut next = None;
     loop {
         let clip: &[u8] = match next.take().or_else(|| receive(u32::MAX)) {
+            Some(CALIBRATED) => {
+                if let Some(_codec) = lock_codec(400) {
+                    next = receive(0);
+                    if next.is_none() {
+                        unsafe {
+                            crate::play_tone(90);
+                        }
+                    }
+                }
+                continue;
+            }
             Some(INHALING) => include_bytes!("audio/inhaling.pcm"),
             Some(EXHALING) => include_bytes!("audio/exhaling.pcm"),
             _ => continue,

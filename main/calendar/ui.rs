@@ -336,7 +336,7 @@ impl Calendar {
             self.dirty = true;
         }
         if let Some(s) = &self.session
-            && (s.closed.load(Ordering::Acquire) || now >= s.expires || !online)
+            && (!s.active() || !online)
         {
             let saved = s.closed.load(Ordering::Acquire);
             s.closed.store(true, Ordering::Release);

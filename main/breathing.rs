@@ -1,33 +1,66 @@
-// Acceleration is in g. Small changes in board inclination on the chest shift the
-// gravity vector. By default the end-exhale resting position is the reference.
-// An optional guided breath also supplies the axis and sign for this placement.
-const AUTO_SETTLE_MS: u32 = 1_000;
-const AUTO_FACE_SPAN: f32 = 0.015; // 15 mg expands the face fully without a guided breath.
+// The accelerometer measures chest inclination relative to gravity. Calibration
+// gives the three-dimensional change a sign for this particular placement.
 const SETTLE_MS: u32 = 2_600;
 const CUE_MS: u32 = 3_200;
-const MIN_SPAN: f32 = 0.004;
+pub(super) const BREATHS: u8 = 3;
+const MIN_DIRECTION_COSINE: f32 = 0.70;
+type Vector = [f32; 3];
+
+fn difference(a: Vector, b: Vector) -> Vector {
+    core::array::from_fn(|i| a[i] - b[i])
+}
+
+fn dot(a: Vector, b: Vector) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+fn length(v: Vector) -> f32 {
+    libm::sqrtf(dot(v, v))
+}
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub(super) enum Phase {
     #[default]
     Ready,
-    AutoSettle,
-    GuidedSettle,
-    LearnIn,
-    LearnOut,
+    Settle,
+    LearnIn(u8),
+    LearnOut(u8),
     Still,
     Inhaling,
     Exhaling,
-    Weak,
+    Weak(CalibrationIssue),
     Moved,
     Offline,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CalibrationIssue {
+    TooSmall,
+    IncompleteReturn,
+    DirectionChanged,
+}
+
+impl Phase {
+    pub fn tracking(self) -> bool {
+        matches!(self, Self::Inhaling | Self::Exhaling | Self::Still)
+    }
+}
+
+// Keep the phase names in recorded CSVs stable as calibration feedback evolves.
+impl core::fmt::Display for Phase {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Weak(_) => out.write_str("Weak"),
+            phase => write!(out, "{phase:?}"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub(super) struct Reading {
     pub phase: Phase,
     pub mg: Option<i32>,
-    pub expansion: i32, // Rounded display steps from end-exhale (0) to end-inhale (32).
+    pub expansion: i32,
 }
 
 #[derive(Default)]
@@ -35,124 +68,188 @@ pub(super) struct Breathing {
     phase: Phase,
     started: u32,
     last_sample: Option<u32>,
-    filtered: [f32; 3],
-    rest: [f32; 3],
-    axis: usize,
-    signed_span: f32,
+    filtered: Vector,
+    rest: Vector,
+    peak: Vector, // Furthest excursion observed during this inhale cue.
+    breaths: [Vector; BREATHS as usize],
+    direction: Vector,
+    span: f32,
     noise: f32,
+    turn: f32,
     trend: Trend,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Position {
+    signal: f32,
+    delta: Vector,
+}
+
+impl Position {
+    fn rises_from(self, lower: Self, threshold: f32) -> bool {
+        let rise = self.signal - lower.signal;
+        // A chair shift can have a small projection in the breathing direction.
+        // Confirm that the movement since this turning point also points that way.
+        rise >= threshold
+            && rise >= MIN_DIRECTION_COSINE * length(difference(self.delta, lower.delta))
+    }
 }
 
 #[derive(Default)]
 struct Trend {
-    low: i32,
-    high: i32,
+    low: Position,
+    high: Position,
+    progress: f32,
     last_progress: u32,
     pending: Option<(Phase, u32)>,
 }
 
 impl Trend {
-    fn reset(&mut self, now: u32, mg: i32) {
+    fn reset(&mut self, now: u32, sample: Position) {
         *self = Self {
-            low: mg,
-            high: mg,
+            low: sample,
+            high: sample,
+            progress: sample.signal,
             last_progress: now,
             pending: None,
         };
     }
 
-    fn update(&mut self, now: u32, mg: i32, current: Phase) -> Phase {
+    fn update(&mut self, now: u32, sample: Position, current: Phase, turn: f32) -> Phase {
         use Phase::{Exhaling, Inhaling, Still};
-        // Measure travel from a turning point in the same milli-g shown on screen.
-        // Several small increases count even if each one is separated by a pause.
-        const TURN_MG: i32 = 3;
-        if (current == Inhaling && mg > self.high) || (current == Exhaling && mg < self.low) {
-            self.last_progress = now;
+        if sample.signal < self.low.signal {
+            self.low = sample;
         }
-        self.low = self.low.min(mg);
-        self.high = self.high.max(mg);
-        let next = if current != Inhaling && mg - self.low >= TURN_MG {
+        if sample.signal > self.high.signal {
+            self.high = sample;
+        }
+        let advance = match current {
+            Inhaling => self.high.signal - self.progress,
+            Exhaling => self.progress - self.low.signal,
+            _ => 0.0,
+        };
+        // Require measurable progress so small fluctuations during a pause
+        // cannot keep the previous phase alive indefinitely.
+        if advance >= turn * 0.25 {
+            self.last_progress = now;
+            self.progress = if current == Inhaling {
+                self.high.signal
+            } else {
+                self.low.signal
+            };
+        }
+        let next = if current != Inhaling && sample.rises_from(self.low, turn) {
             Some(Inhaling)
-        } else if current != Exhaling && self.high - mg >= TURN_MG {
+        } else if current != Exhaling && self.high.rises_from(sample, turn) {
             Some(Exhaling)
         } else {
             None
         };
-        if let Some(direction) = next {
-            match self.pending {
-                Some((p, since)) if p == direction => {
-                    if now.wrapping_sub(since) >= 120 {
-                        self.reset(now, mg);
-                        return direction;
-                    }
+        match (next, self.pending) {
+            (Some(p), Some((old, since))) if p == old => {
+                if now.wrapping_sub(since) >= 160 {
+                    self.reset(now, sample);
+                    return p;
                 }
-                _ => self.pending = Some((direction, now)),
             }
-        } else {
-            self.pending = None;
-            if current != Still && now.wrapping_sub(self.last_progress) >= 1_400 {
-                self.reset(now, mg);
-                return Still;
+            (Some(p), _) => self.pending = Some((p, now)),
+            (None, _) => {
+                self.pending = None;
+                if current != Still && now.wrapping_sub(self.last_progress) >= 1_400 {
+                    self.reset(now, sample);
+                    return Still;
+                }
             }
         }
         current
     }
 }
 
-fn largest(v: [f32; 3]) -> usize {
-    let mut axis = 0;
-    for i in 1..3 {
-        if v[i].abs() > v[axis].abs() {
-            axis = i;
-        }
-    }
-    axis
-}
-
 impl Breathing {
     pub fn tap(&mut self) -> Reading {
-        match self.phase {
-            Phase::Ready => self.reset_to(Phase::AutoSettle),
-            // Ignore a second tap while acquiring the resting position.
-            Phase::AutoSettle => self.reading(None, 0),
-            _ => self.reset_to(Phase::GuidedSettle),
+        if self.phase != Phase::Settle {
+            *self = Self {
+                phase: Phase::Settle,
+                ..Self::default()
+            };
         }
+        self.reading(None, 0)
     }
 
     pub fn sensor_recovered(&mut self) {
         if self.phase != Phase::Ready {
-            self.reset_to(Phase::AutoSettle);
+            *self = Self {
+                phase: Phase::Settle,
+                ..Self::default()
+            };
         }
-    }
-
-    fn reset_to(&mut self, phase: Phase) -> Reading {
-        *self = Self {
-            phase,
-            ..Self::default()
-        };
-        self.reading(None, 0)
     }
 
     fn reading(&self, signal: Option<f32>, expansion: i32) -> Reading {
         Reading {
             phase: self.phase,
-            mg: signal.map(|g| (g * 1000.0) as i32),
+            mg: signal.map(|g| libm::roundf(g * 1000.0) as i32),
             expansion,
         }
     }
 
-    fn begin_tracking(&mut self, now: u32, signed_span: f32) -> Reading {
-        self.signed_span = signed_span;
+    fn finish_breath(&mut self, number: u8, end: Vector, now: u32) -> Phase {
+        use Phase::*;
+        let amplitude = length(self.peak);
+        if amplitude < (5.0 * self.noise).max(0.0025) {
+            return Weak(CalibrationIssue::TooSmall);
+        }
+        // The user can begin the first inhale partway through a natural
+        // breath. Its exhale may pass that initial position along the same axis.
+        let returned = difference(self.peak, end);
+        let return_projection = dot(returned, self.peak) / amplitude;
+        let breath = if number == 1 {
+            if return_projection < 0.45 * amplitude
+                || return_projection < MIN_DIRECTION_COSINE * length(returned)
+            {
+                return Weak(CalibrationIssue::IncompleteReturn);
+            }
+            returned
+        } else {
+            if length(end) > amplitude * 0.55 {
+                return Weak(CalibrationIssue::IncompleteReturn);
+            }
+            core::array::from_fn(|i| self.peak[i] - end[i] * 0.5)
+        };
+        let size = length(breath);
+        let index = usize::from(number - 1);
+        for &earlier in &self.breaths[..index] {
+            if dot(breath, earlier) < MIN_DIRECTION_COSINE * size * length(earlier) {
+                return Weak(CalibrationIssue::DirectionChanged);
+            }
+        }
+        self.breaths[index] = breath;
         self.rest = self.filtered;
-        self.phase = Phase::Still;
-        self.trend.reset(now, 0);
-        self.reading(Some(0.0), 0)
+        self.peak = [0.0; 3];
+        self.started = now;
+        if number < BREATHS {
+            return LearnIn(number + 1);
+        }
+        // Give each breath an equal vote for orientation and use the median
+        // span so one deep breath cannot dominate the turn threshold.
+        let mut spans = self.breaths.map(length);
+        let sum =
+            core::array::from_fn(|i| self.breaths.iter().zip(spans).map(|(v, s)| v[i] / s).sum());
+        let norm = length(sum);
+        self.direction = sum.map(|x| x / norm);
+        spans.sort_unstable_by(f32::total_cmp);
+        self.span = spans[1];
+        self.turn = (self.span * 0.10)
+            .clamp(0.0007, 0.003)
+            .max(1.5 * self.noise);
+        self.trend.reset(now, Position::default());
+        Still
     }
 
-    pub fn sample(&mut self, now: u32, raw: [f32; 3]) -> Reading {
+    pub fn sample(&mut self, now: u32, raw: Vector) -> Reading {
         use Phase::*;
-        if self.phase == Ready {
-            return Reading::default();
+        if matches!(self.phase, Ready | Weak(_) | Moved | Offline) {
+            return self.reading(None, 0);
         }
         let dt = match self.last_sample.replace(now) {
             Some(last) => now.wrapping_sub(last),
@@ -164,107 +261,72 @@ impl Breathing {
             }
         };
         let elapsed = now.wrapping_sub(self.started);
-        let residual = core::array::from_fn(|i| raw[i] - self.filtered[i]);
-        let jitter = residual[largest(residual)].abs();
+        let residual = difference(raw, self.filtered);
+        let jitter = length(residual);
         let alpha = dt as f32 / (140.0 + dt as f32);
         for (value, error) in self.filtered.iter_mut().zip(residual) {
             *value += alpha * error;
         }
-        let delta = core::array::from_fn(|i| self.filtered[i] - self.rest[i]);
-        let axis = largest(delta);
-        let excursion = delta[axis].abs();
-        let limit = match self.phase {
-            Still | Inhaling | Exhaling if self.signed_span != 0.0 => {
-                (2.5 * self.signed_span.abs()).max(0.035)
-            }
-            _ => 0.18,
-        };
-        if matches!(self.phase, LearnIn | LearnOut | Still | Inhaling | Exhaling)
-            && (dt > 400 || jitter > 0.10 || excursion > limit)
-        {
-            if matches!(self.phase, Still | Inhaling | Exhaling) && self.signed_span == 0.0 {
-                return self.reset_to(AutoSettle);
-            }
+        let delta = difference(self.filtered, self.rest);
+        if self.phase != Settle && (dt > 400 || jitter > 0.10 || length(delta) > 0.18) {
             self.phase = Moved;
+            return self.reading(None, 0);
         }
         match self.phase {
-            AutoSettle => {
-                if excursion > 0.006 || jitter > 0.012 || dt > 400 {
-                    self.rest = self.filtered;
-                    self.started = now;
-                } else if elapsed >= AUTO_SETTLE_MS {
-                    return self.begin_tracking(now, 0.0);
-                }
-                self.reading(None, 0)
-            }
-            Weak | Moved => self.reading(Some(excursion), 0),
-            GuidedSettle => {
-                // Ignore the initial touch. Learn the noise floor only while settling.
-                if elapsed > 650 {
+            Settle => {
+                // Let the disturbance from tapping the screen settle.
+                if elapsed >= 900 {
                     if jitter > 0.025 || dt > 400 {
-                        self.started = now;
                         self.noise = 0.0;
+                        self.started = now;
                     } else {
-                        self.noise += alpha * (jitter - self.noise);
+                        self.noise += (dt as f32 / (400.0 + dt as f32)) * (jitter - self.noise);
                         if elapsed >= SETTLE_MS {
                             self.rest = self.filtered;
-                            self.phase = LearnIn;
+                            self.phase = LearnIn(1);
                             self.started = now;
                         }
                     }
                 }
                 self.reading(None, 0)
             }
-            LearnIn => {
+            LearnIn(n) => {
+                if dot(delta, delta) > dot(self.peak, self.peak) {
+                    self.peak = delta;
+                }
                 if elapsed >= CUE_MS {
-                    self.axis = axis;
-                    self.signed_span = delta[axis];
-                    self.phase = if excursion >= MIN_SPAN.max(6.0 * self.noise) {
-                        LearnOut
-                    } else {
-                        Weak
-                    };
+                    self.phase = LearnOut(n);
                     self.started = now;
                 }
+                self.reading(None, (elapsed.min(CUE_MS) * 32 / CUE_MS) as i32)
+            }
+            LearnOut(n) => {
+                if elapsed >= CUE_MS {
+                    self.phase = self.finish_breath(n, delta, now);
+                }
                 self.reading(
-                    Some(excursion),
-                    if self.phase == Weak {
-                        0
-                    } else {
-                        (elapsed.min(CUE_MS) * 32 / CUE_MS) as i32
-                    },
+                    (self.phase == Still).then_some(0.0),
+                    32 - (elapsed.min(CUE_MS) * 32 / CUE_MS) as i32,
                 )
             }
-            LearnOut => {
-                let expansion = 32 - (elapsed.min(CUE_MS) * 32 / CUE_MS) as i32;
-                if elapsed >= CUE_MS {
-                    // A one-way posture change cannot establish the direction of a breath.
-                    if excursion > 0.50 * self.signed_span.abs() {
-                        self.phase = Weak;
-                    } else {
-                        return self.begin_tracking(now, self.signed_span - delta[self.axis]);
-                    }
-                }
-                self.reading(Some(excursion), expansion)
-            }
             Still | Inhaling | Exhaling => {
-                let (signal, span) = if self.signed_span == 0.0 {
-                    (excursion, AUTO_FACE_SPAN)
-                } else {
-                    (
-                        delta[self.axis] * self.signed_span.signum(),
-                        self.signed_span.abs(),
-                    )
-                };
-                let mg = (signal * 1000.0) as i32;
-                self.phase = self.trend.update(now, mg, self.phase);
-                Reading {
-                    phase: self.phase,
-                    mg: Some(mg),
-                    expansion: (32.0 * (signal / span).clamp(0.0, 1.0)) as i32,
+                let signal = dot(delta, self.direction);
+                let sideways = core::array::from_fn(|i| delta[i] - signal * self.direction[i]);
+                if signal.abs() > (2.5 * self.span).max(0.035)
+                    || length(sideways) > (0.75 * self.span).max(0.012)
+                {
+                    self.phase = Moved;
+                    return self.reading(None, 0);
                 }
+                self.phase =
+                    self.trend
+                        .update(now, Position { signal, delta }, self.phase, self.turn);
+                self.reading(
+                    Some(signal),
+                    (32.0 * (signal / self.span).clamp(0.0, 1.0)) as i32,
+                )
             }
-            Ready | Offline => self.reading(None, 0),
+            Ready | Weak(_) | Moved | Offline => self.reading(None, 0),
         }
     }
 }
@@ -272,148 +334,160 @@ impl Breathing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const STEP: u32 = 40;
 
     struct Trace {
         detector: Breathing,
         now: u32,
-        axis: usize,
+        axis: Vector,
+        noise: f32,
     }
 
     impl Trace {
-        fn new(axis: usize) -> Self {
-            let mut detector = Breathing::default();
-            detector.reset_to(Phase::GuidedSettle);
+        fn new(axis: Vector) -> Self {
             Self {
-                detector,
-                now: u32::MAX - 4000,
+                detector: Breathing::default(),
+                now: u32::MAX - 4200,
                 axis,
+                noise: 0.0,
             }
         }
 
-        fn feed(&mut self, tilt: f32) -> Reading {
-            let mut sample = [0.0; 3];
-            sample[self.axis] = tilt;
-            sample[(self.axis + 1) % 3] = (1.0 - tilt * tilt).sqrt();
-            let reading = self.detector.sample(self.now, sample);
-            self.now = self.now.wrapping_add(40);
+        fn feed(&mut self, value: f32) -> Reading {
+            let noise = if self.now / STEP % 2 == 0 {
+                self.noise
+            } else {
+                -self.noise
+            };
+            let mut raw = self.axis.map(|v| v * value);
+            raw[0] += noise;
+            raw[2] += 1.0;
+            let reading = self.detector.sample(self.now, raw);
+            self.now = self.now.wrapping_add(STEP);
             reading
         }
 
-        fn ramp(&mut self, from: f32, to: f32, count: usize) -> Reading {
-            let mut last = Reading::default();
-            for i in 1..=count {
-                last = self.feed(from + (to - from) * i as f32 / count as f32);
+        fn ramp(&mut self, from: f32, to: f32, n: u32) -> Reading {
+            let mut r = Reading::default();
+            for i in 1..=n {
+                r = self.feed(from + (to - from) * i as f32 / n as f32);
             }
-            last
+            r
+        }
+
+        fn settle(&mut self) {
+            assert_eq!(self.detector.tap().phase, Phase::Settle);
+            assert_eq!(self.detector.tap().phase, Phase::Settle);
+            assert_eq!(self.ramp(0.0, 0.0, 66).phase, Phase::LearnIn(1));
+        }
+
+        fn breath(&mut self, span: f32, n: u8) -> Phase {
+            assert_eq!(self.ramp(0.0, span, 80).phase, Phase::LearnOut(n));
+            self.ramp(span, 0.0, 80).phase
         }
 
         fn calibrate(&mut self, span: f32) {
-            assert_eq!(self.ramp(0.0, 0.0, 66).phase, Phase::LearnIn);
-            assert_eq!(self.ramp(0.0, span, 80).phase, Phase::LearnOut);
-            assert_eq!(self.ramp(span, 0.0, 80).phase, Phase::Still);
+            self.settle();
+            assert_eq!(self.breath(span, 1), Phase::LearnIn(2));
+            assert_eq!(self.breath(span, 2), Phase::LearnIn(3));
+            assert_eq!(self.breath(span, 3), Phase::Still);
         }
     }
 
     #[test]
-    fn tracks_measured_phase_and_expansion_in_either_direction_on_every_axis() {
-        for axis in 0..3 {
-            for span in [-0.038, 0.018] {
-                let mut trace = Trace::new(axis);
-                trace.calibrate(span);
-                let rising = trace.ramp(0.0, span, 54);
-                assert_eq!(rising.phase, Phase::Inhaling);
-                assert!(rising.expansion >= 26 && rising.mg.unwrap() > 10);
-                let hold = trace.ramp(span, span, 64);
-                assert_eq!(hold.phase, Phase::Still);
-                assert!(hold.expansion >= 26);
-                let falling = trace.ramp(span, 0.0, 72);
-                assert_eq!(falling.phase, Phase::Exhaling);
-                assert!(falling.expansion < 6);
-                assert_eq!(trace.ramp(0.0, 0.0, 60).phase, Phase::Still);
-            }
+    fn tap_guides_three_breaths_then_tracks_signed_motion_at_any_orientation() {
+        for axis in [[1., 0., 0.], [0., -1., 0.], [0., 0., 1.], [-0.6, 0.8, 0.]] {
+            let mut t = Trace::new(axis);
+            t.detector.sensor_recovered();
+            assert_eq!(t.feed(0.02), Reading::default());
+            t.calibrate(0.010);
+            let r = t.ramp(0., 0.010, 90);
+            assert_eq!(r.phase, Phase::Inhaling);
+            assert!(matches!(r.mg, Some(9..=10)) && r.expansion >= 28);
+            assert_eq!(t.ramp(0.010, 0.010, 64).phase, Phase::Still);
+            assert_eq!(t.ramp(0.010, -0.003, 100).phase, Phase::Exhaling);
+            assert!(t.feed(-0.003).mg.unwrap() < 0);
         }
     }
 
     #[test]
-    fn waits_for_a_tap_then_tracks_small_rises_and_falls_in_displayed_mg() {
-        let mut trace = Trace {
-            detector: Breathing::default(),
-            now: u32::MAX - 1600,
-            axis: 2,
-        };
-        assert_eq!(trace.ramp(0.0, 0.0, 80), Reading::default());
-        assert_eq!(trace.ramp(0.0, 0.05, 50), Reading::default());
-        trace.detector.sensor_recovered();
-        assert_eq!(trace.feed(0.0), Reading::default());
-        assert_eq!(trace.detector.tap().phase, Phase::AutoSettle);
-        assert_eq!(trace.detector.tap().phase, Phase::AutoSettle);
-        assert_eq!(trace.feed(0.0).phase, Phase::AutoSettle);
-        assert_eq!(trace.ramp(0.0, 0.0, 26).phase, Phase::Still);
-        let inhale = trace.ramp(0.0, -0.010, 130);
-        assert!(matches!(inhale.mg, Some(9..=10)));
-        assert_eq!(inhale.phase, Phase::Inhaling);
-        assert!(inhale.expansion > 15);
-        trace.ramp(-0.010, -0.016, 50);
-        assert_eq!(trace.ramp(-0.016, -0.016, 55).phase, Phase::Still);
-        let exhale = trace.ramp(-0.016, -0.010, 70);
-        assert_eq!(exhale.mg, Some(10));
-        assert_eq!(exhale.phase, Phase::Exhaling);
-        assert!(exhale.expansion < 30);
-        assert_eq!(trace.ramp(-0.010, 0.0, 100).phase, Phase::Exhaling);
-        assert_eq!(trace.ramp(0.0, 0.0, 60).phase, Phase::Still);
+    fn tiny_turns_do_not_wait_for_three_mg_or_a_rounded_display_step() {
+        let mut t = Trace::new([-0.6, 0.8, 0.0]);
+        t.calibrate(0.009);
+        t.ramp(0., 0., 50);
+        assert_eq!(t.ramp(0., 0.002, 25).phase, Phase::Inhaling);
+        assert_eq!(t.ramp(0.002, 0., 25).phase, Phase::Exhaling);
     }
 
     #[test]
-    fn deep_calibration_still_detects_a_slow_ten_mg_breath_and_ignores_jitter() {
-        let mut trace = Trace::new(0);
-        trace.calibrate(0.080);
-        trace.ramp(0.0, 0.0, 60);
-        for i in 0..80 {
-            assert_eq!(
-                trace.feed(if i % 2 == 0 { -0.001 } else { 0.001 }).phase,
+    fn noise_and_typical_breath_size_set_the_threshold() {
+        let mut quiet = Trace::new([1., 0., 0.]);
+        quiet.calibrate(0.010);
+        let mut noisy = Trace::new([1., 0., 0.]);
+        noisy.noise = 0.002;
+        noisy.calibrate(0.020);
+        assert!(noisy.detector.turn > 2.0 * quiet.detector.turn);
+        for _ in 0..100 {
+            assert_eq!(noisy.feed(0.).phase, Phase::Still);
+        }
+        let mut deep = Trace::new([1., 0., 0.]);
+        deep.calibrate(0.080);
+        assert!(deep.detector.turn > quiet.detector.turn);
+        assert_eq!(deep.ramp(0., 0.010, 150).phase, Phase::Inhaling);
+        assert_eq!(deep.ramp(0.010, 0., 150).phase, Phase::Exhaling);
+    }
+
+    #[test]
+    fn rejects_weak_unreturned_and_inconsistent_calibration_breaths() {
+        let mut t = Trace::new([1., 0., 0.]);
+        t.settle();
+        assert_eq!(t.breath(0.001, 1), Phase::Weak(CalibrationIssue::TooSmall));
+        t.settle();
+        t.ramp(0., 0.020, 80);
+        assert_eq!(
+            t.ramp(0.020, 0.020, 80).phase,
+            Phase::Weak(CalibrationIssue::IncompleteReturn)
+        );
+        t.settle();
+        assert_eq!(t.breath(0.020, 1), Phase::LearnIn(2));
+        t.axis = [0., 1., 0.];
+        assert_eq!(
+            t.breath(0.020, 2),
+            Phase::Weak(CalibrationIssue::DirectionChanged)
+        );
+    }
+
+    #[test]
+    fn first_inhale_can_start_partway_above_the_eventual_exhale_baseline() {
+        let mut t = Trace::new([0., -1., 0.]);
+        t.settle();
+        assert_eq!(t.ramp(0., 0.006, 80).phase, Phase::LearnOut(1));
+        assert_eq!(t.ramp(0.006, -0.010, 80).phase, Phase::LearnIn(2));
+        for n in 2..=3 {
+            assert_eq!(t.ramp(-0.010, 0.006, 80).phase, Phase::LearnOut(n));
+            let next = if n == 3 {
                 Phase::Still
-            );
+            } else {
+                Phase::LearnIn(n + 1)
+            };
+            assert_eq!(t.ramp(0.006, -0.010, 80).phase, next);
         }
-        assert_eq!(trace.ramp(0.0, 0.010, 150).phase, Phase::Inhaling);
-        assert_eq!(trace.ramp(0.010, 0.0, 150).phase, Phase::Exhaling);
+        assert_eq!(t.ramp(-0.010, 0.006, 80).phase, Phase::Inhaling);
+        assert_eq!(t.ramp(0.006, -0.010, 80).phase, Phase::Exhaling);
     }
 
     #[test]
-    fn automatic_tracking_settles_again_after_placement_changes() {
-        let mut trace = Trace {
-            detector: Breathing::default(),
-            now: 0,
-            axis: 1,
-        };
-        trace.detector.tap();
-        trace.ramp(0.0, 0.0, 30);
-        assert_eq!(trace.feed(0.3).phase, Phase::AutoSettle);
-        assert_eq!(trace.ramp(0.3, 0.3, 30).mg, Some(0));
-        assert_eq!(trace.ramp(0.3, 0.31, 80).phase, Phase::Inhaling);
-    }
-
-    #[test]
-    fn rejects_noise_and_posture_change_during_calibration() {
-        let mut trace = Trace::new(1);
-        trace.ramp(0.0, 0.0, 66);
-        for i in 0..80 {
-            trace.feed(if i % 2 == 0 { 0.001 } else { -0.001 });
-        }
-        assert_eq!(trace.feed(0.0).phase, Phase::Weak);
-        trace.detector.tap();
-        trace.ramp(0.0, 0.0, 66);
-        trace.ramp(0.0, 0.035, 80);
-        assert_eq!(trace.ramp(0.035, 0.035, 80).phase, Phase::Weak);
-    }
-
-    #[test]
-    fn rejects_jostling_and_gaps_and_allows_recalibration() {
-        let mut trace = Trace::new(2);
-        trace.calibrate(0.025);
-        assert_eq!(trace.feed(0.45).phase, Phase::Moved);
-        trace.detector.tap();
-        trace.calibrate(-0.03);
-        trace.now = trace.now.wrapping_add(850);
-        assert_eq!(trace.feed(0.0).phase, Phase::Moved);
+    fn sideways_shift_jolt_sample_gap_and_recovery_require_new_calibration() {
+        let mut t = Trace::new([1., 0., 0.]);
+        t.calibrate(0.012);
+        t.axis = [0., 1., 0.];
+        assert_eq!(t.ramp(0., 0.025, 50).phase, Phase::Moved);
+        t.calibrate(0.020);
+        assert_eq!(t.feed(0.4).phase, Phase::Moved);
+        t.calibrate(0.020);
+        t.now = t.now.wrapping_add(850);
+        assert_eq!(t.feed(0.).phase, Phase::Moved);
+        t.detector.sensor_recovered();
+        assert_eq!(t.feed(0.).phase, Phase::Settle);
     }
 }

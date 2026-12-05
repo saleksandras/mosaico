@@ -28,15 +28,24 @@ Swipe **left** at any point to open Breathing. Swipe **right** to return to the 
 
 ## Breathing
 
-Swipe **left twice** from the face or weather dashboard to open **Breathing**. Rest Mosaic on your chest with the screen facing outward. When **Tap to start** appears, tap anywhere, then breathe out and let the board settle for a second. As the **Motion** number rises, the screen shows **Inhaling** and the face expands. As it falls, the screen shows **Exhaling** and the face relaxes. A sustained change of 3 mg from the recent low or high is enough to switch direction, so an inhale from 0 to 10 mg is visible. When the reading stays steady, the screen shows **No clear movement**.
+Swipe **left twice** from the face or weather dashboard to open **Breathing**. While seated, secure Mosaic against your lower ribs with the screen facing outward. A comfortable elastic strap keeps your hands free. Tap the screen and let the board settle quietly. Start with an inhale when Mosaic says **“Inhaling.”** Follow the spoken **“Inhaling”** and **“Exhaling”** cues for **three comfortable breaths**. The face shows the timing and the screen counts the breaths. A short tone signals that calibration is complete.
+
+Breathe at your own pace after the tone. Mosaic learns the direction your chest tilts across all three accelerometer axes. The **Motion** value rises as you inhale and falls as you exhale. The face expands and relaxes with the measured movement. The turn threshold depends on the noise during settling and the typical size of your calibration breaths. The speaker announces each detected change of phase. When movement levels off, the screen shows **No clear movement** and the speaker falls silent.
 
 | Inhaling | Exhaling |
 | --- | --- |
 | ![Breathing face expanded with a motion reading of 14 mg](docs/screenshots/inhale.png) | ![Breathing face relaxed with a motion reading of 2 mg](docs/screenshots/exhale.png) |
 
-The speaker says **“Inhaling”** or **“Exhaling”** once when the corresponding label appears, so you can follow a seated session without looking down. Both words play offline. Calibration and unclear readings are silent.
+If calibration stops, Mosaic tells you whether it saw too little movement, an unclear exhale, or a change of direction. Tap to recalibrate after shifting in your chair or moving the board. Breathing and its audio cues work offline. Swipe **right** to return to Angle match or **down** to return to the face.
 
-The live number is in milli-g (1 mg = 0.001 g of acceleration). Automatic tracking uses the largest change on any axis from your resting exhale. If the labels run backwards or you change position, tap for guided calibration. Follow the face through one slow inhale and exhale so Mosaic learns the axis and direction for that placement. Swipe **right** to return to Angle match.
+### Check detection against your own breaths
+
+1. Tap **Record with laptop** and scan the QR code with a phone on the same Wi-Fi as Mosaic. Open the page on the phone or share the link to your laptop on the same network. Secure Mosaic against your lower ribs and choose **Start calibration** on the webpage. The QR code closes and Mosaic guides you through three breaths. If you already started on the board, the page opens at your current step.
+2. Follow the cues on the page or listen to Mosaic. After calibration, **Inhale**, **Exhale**, and **Pause** appear together. Tap what you feel as it starts. The page confirms each saved mark. On a laptop, choose **Use Enter to alternate breaths** to mark each turn with the Enter key. The **Live readings** panel updates once per second with raw X/Y/Z acceleration in g, an eight-second chart of axis changes while recording, and the signed **Motion** value in mg once calibrated. Use **Restart calibration** to retry while keeping the samples already recorded.
+3. Choose **Finish session** to see matched turns, missed turns, extra announcements, and mean timing difference. **Download CSV** saves the timestamped raw X/Y/Z readings in g, detected phases, and reference marks. Recording stops after two minutes including calibration. Download before leaving Breathing or before the five-minute pairing link expires.
+4. To discard a recording, choose **Start over → Clear recording**. Samples, marks, results, and calibration are cleared together. The same link stays open for another five minutes. Choose **Start calibration** when you are ready for a fresh recording.
+
+The comparison starts at your first mark. Each mark can match one announcement from 350 ms before the mark to two seconds after it, within the marked phase. Positive delay means Mosaic detected the turn after your mark. The board timestamps marks when they arrive over Wi-Fi, so the timing includes your reaction and network delay.
 
 ## Camera and gallery
 

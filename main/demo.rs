@@ -6,6 +6,7 @@ mod angle_game;
 mod angle_screen;
 mod audio;
 mod breathing;
+mod breathing_recording;
 mod breathing_screen;
 mod calendar;
 mod camera;

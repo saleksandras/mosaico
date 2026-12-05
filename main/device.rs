@@ -91,10 +91,14 @@ impl Drop for Nvs {
 // Mutations, whether from LVGL callbacks or task completions, are serialized by
 // the display lock. Workers hold only a raw pointer to this lifetime-long model.
 pub(crate) unsafe fn with_display<M, T>(ui: *mut M, f: impl FnOnce(&mut M) -> T) -> Option<T> {
+    with_display_lock(|| f(unsafe { &mut *ui }))
+}
+
+pub(crate) fn with_display_lock<T>(f: impl FnOnce() -> T) -> Option<T> {
     if !unsafe { bsp_display_lock(-1) } {
         return None;
     }
-    let out = f(unsafe { &mut *ui });
+    let out = f();
     unsafe { bsp_display_unlock() };
     Some(out)
 }

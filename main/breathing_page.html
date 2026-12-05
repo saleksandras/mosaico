@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breathing session · Mosaic</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f6f3;color:#19352e;font:17px/1.5 system-ui,sans-serif}
+main{width:min(100%,36rem);margin:clamp(1rem,7vh,4rem) auto;padding:0 1rem}
+header{margin-bottom:1.6rem}
+header p{margin:0;color:#42685b;font-weight:650}
+h1,h2,p{margin:0}
+h1{font-size:clamp(1.9rem,7vw,2.7rem);line-height:1.16;letter-spacing:-.04em}
+h2{font-size:1.45rem;line-height:1.2}
+section{padding:clamp(1.1rem,5vw,2rem);background:white;border:1px solid #cbd9d1;border-radius:1rem}
+section p{margin:.65rem 0 0}
+form{margin:1rem 0 0}
+button{font:inherit;font-weight:630;line-height:1.2;min-height:48px;padding:.7rem 1rem;border-radius:.65rem;border:1px solid #aebfb4;background:white;color:#19352e;cursor:pointer;touch-action:manipulation}
+button:hover{background:#e7efe9}
+button:active{background:#cfdfd4}
+button:focus-visible,a:focus-visible{outline:3px solid #145ac7;outline-offset:3px}
+.primary,.mark{background:#155444;color:white;border-color:#155444}
+.primary:hover,.mark:hover{background:#104435}
+.primary:active,.mark:active{background:#0b3529}
+.marks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}
+.marks button{min-height:66px;font-size:1.2rem}
+.pause{grid-column:span 2}
+.finish{display:block;margin:1.5rem 0 0 auto}
+.note{font-size:.92rem;color:#486356}
+.feedback{font-weight:620}
+a{color:#145645;text-underline-offset:.18em}
+.keyboard{display:none}
+.keyboard:target{display:inline-block}
+progress{display:block;width:100%;height:.65rem;margin:1rem 0;accent-color:#20725b}
+dl{margin:1rem 0}dl div{display:flex;justify-content:space-between;padding:.5rem 0;border-bottom:1px solid #dfe6e1}dd{font-weight:700}
+iframe{display:block;width:100%;height:19rem;margin-top:1rem;border:1px solid #cbd9d1;border-radius:1rem;background:white}
+.live{padding:1rem;background:white;font-variant-numeric:tabular-nums}
+.live p{margin:.35rem 0}
+.axes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem;margin:.5rem 0}
+.axes div{display:block;padding:.25rem 0}
+.axes dd{margin:0;font-size:clamp(.85rem,3.8vw,1.08rem)}
+.live svg{display:block;width:100%;height:3.75rem;background:#f2f6f3}
+</style>
