@@ -105,7 +105,7 @@ Checks start immediately when enabled and online, then run every **120 seconds**
 
 ## Wi-Fi
 
-Swipe up from Home to open **Settings**. Tap **Wi-Fi** to scan nearby networks, choose one, and enter its password if prompted. The picker has a **Back** button to return to Settings. Swipe down from Settings to return home.
+Swipe up from Home to open **Settings**. Tap **Wi-Fi** to scan nearby networks. The connected network appears first with a checkmark. Tap a network to join and enter its password if prompted. **Rescan** refreshes the list. **Back** closes the password form or returns to Settings. Swipe down from Settings to return home.
 
 | Swipe up for Settings | Tap Wi-Fi to choose a network |
 | --- | --- |

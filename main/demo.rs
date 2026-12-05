@@ -24,6 +24,7 @@ mod server_settings;
 mod voice;
 mod weather;
 mod whisper;
+mod wifi_picker;
 
 use core::ffi::{c_int, c_void};
 

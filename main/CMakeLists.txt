@@ -18,7 +18,7 @@ add_custom_command(
             angle_game.rs angle_screen.rs breathing.rs breathing_recording.rs breathing_page.html breathing_screen.rs camera.rs camera_screen.rs photo_store.rs photo_jpeg.rs dashboard.rs face.rs motion.rs voice.rs whisper.rs
             flights/mod.rs flights/settings.rs flights/ui.rs flights/api.rs flights/alerts.rs flights/routes.rs device.rs pairing.rs
             calendar/mod.rs calendar/ical.rs calendar/recurrence.rs calendar/setup.rs calendar/ui.rs
-            server_settings.rs weather.rs fonts/clock-digits.ttf "${transcript_font}"
+            server_settings.rs wifi_picker.rs weather.rs fonts/clock-digits.ttf "${transcript_font}"
     VERBATIM
 )
 add_custom_target(mosaic_rust_build DEPENDS "${rust_lib}")
