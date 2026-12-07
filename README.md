@@ -109,7 +109,7 @@ Swipe up from Home to open **Settings**. Tap **Wi-Fi** to scan nearby networks. 
 
 | Swipe up for Settings | Tap Wi-Fi to choose a network |
 | --- | --- |
-| ![Settings with Wi-Fi, Transcription server, Calendar, and Nearby planes](docs/screenshots/settings.png) | ![Wi-Fi picker connected to Mosaic Lab with password-protected and open networks listed](docs/screenshots/wifi.png) |
+| ![Settings with Wi-Fi, Transcription server, OpenAI API key, Calendar, and Nearby planes](docs/screenshots/settings.png) | ![Wi-Fi picker connected to Mosaic Lab with password-protected and open networks listed](docs/screenshots/wifi.png) |
 
 Mosaic remembers the last network that gave it an IP address and tries to reconnect in the background at startup. If that network is out of range, open **Settings → Wi-Fi** to choose another. A failed connection keeps your previously saved network.
 

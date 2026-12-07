@@ -2,7 +2,6 @@
 #include <stdint.h>
 #include "bsp/esp_mosaico.h"
 #include "esp_log.h"
-#include "wifi_picker.h"
 #include "wifi_station.h"
 #include "dashboard_platform.h"
 
@@ -66,23 +65,8 @@ int board_show(void)
     lv_obj_t *settings = lv_tileview_add_tile(pages, 0, 1, LV_DIR_TOP);
     lv_obj_remove_flag(home, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(settings, LV_OBJ_FLAG_SCROLLABLE);
-    dashboard_install(home);
+    dashboard_install(home, settings);
     add_offline_icon(home);
-
-    lv_obj_t *title = lv_label_create(settings);
-    lv_label_set_text(title, "Settings");
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_32, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 24, 24);
-    lv_obj_t *wifi = lv_list_create(settings);
-    lv_obj_set_size(wifi, lv_pct(90), LV_SIZE_CONTENT);
-    lv_obj_align(wifi, LV_ALIGN_TOP_MID, 0, 92);
-    lv_obj_remove_flag(wifi, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *row = lv_list_add_button(wifi, LV_SYMBOL_WIFI, "Wi-Fi");
-    lv_obj_set_height(row, 62);
-    lv_obj_add_event_cb(row, wifi_picker_open, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *hint = lv_label_create(settings);
-    lv_label_set_text(hint, LV_SYMBOL_DOWN "  Swipe down for Home");
-    lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -26);
     bsp_display_unlock();
     return ESP_OK;
 }

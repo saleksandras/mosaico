@@ -12,17 +12,18 @@ use crate::{
     lvgl::*,
     pairing::{self, Session},
     server_settings::button,
+    settings::Row,
 };
 use alloc::{boxed::Box, format, sync::Arc, vec::Vec};
 use core::{ptr, sync::atomic::Ordering};
 
 unsafe extern "C" {
-    fn lv_obj_get_parent(obj: Widget) -> Widget;
     fn lv_obj_get_child(obj: Widget, index: i32) -> Widget;
     fn lv_obj_get_screen(obj: Widget) -> Widget;
 }
 
 pub(crate) struct Flights {
+    settings_subtitle: Widget,
     config: Option<Config>,
     dashboard: Widget,
     management: Widget,
@@ -54,10 +55,8 @@ pub(crate) struct Flights {
     displayed: Option<usize>,
 }
 
-pub(crate) unsafe fn install(home: Widget, face_slot: Widget) -> *mut Flights {
+pub(crate) unsafe fn install(home: Widget, face_slot: Widget, entry: Row) -> *mut Flights {
     unsafe {
-        let settings = lv_obj_get_child(lv_obj_get_parent(home), 1);
-        let entry = button(settings, 24, 327, 432, c"Nearby planes");
         let management = screen();
         let back = button(management, 16, 16, 84, c"Back");
         label(management, 124, 30, 320, "Nearby planes");
@@ -80,6 +79,7 @@ pub(crate) unsafe fn install(home: Widget, face_slot: Widget) -> *mut Flights {
         dashboard_set_visible(panel, false);
         dashboard_set_visible(face, false);
         let model = Box::into_raw(Box::new(Flights {
+            settings_subtitle: entry.subtitle,
             config: Config::load(),
             dashboard: lv_obj_get_screen(home),
             management,
@@ -110,8 +110,9 @@ pub(crate) unsafe fn install(home: Widget, face_slot: Widget) -> *mut Flights {
             rotation_started: 0,
             displayed: None,
         }));
+        (*model).summary();
         for (target, cb) in [
-            (entry, manage as Callback),
+            (entry.button, manage as Callback),
             (back, close),
             (configure, setup),
             (cancel, manage),
@@ -200,6 +201,13 @@ impl Flights {
         if let Some(c) = &self.config {
             let state = if c.enabled { "On" } else { "Off" };
             set(
+                self.settings_subtitle,
+                &format!(
+                    "{state}, {} km radius ({:.3}, {:.3})",
+                    c.radius, c.location.lat, c.location.lon
+                ),
+            );
+            set(
                 self.summary,
                 &format!(
                     "{state}  |  {} km  |  {:.5}, {:.5}\n{QUIET_INTERVAL_SECS} s when quiet  |  {NEARBY_INTERVAL_SECS} s with planes",
@@ -218,6 +226,10 @@ impl Flights {
             set(
                 self.summary,
                 "Off\nSet the coordinates where you use Mosaic.",
+            );
+            set(
+                self.settings_subtitle,
+                "Set the location and detection radius",
             );
         }
     }

@@ -102,7 +102,6 @@ unsafe extern "C" {
     fn lv_obj_invalidate_area(obj: Widget, area: *const Area) -> c_uint;
     fn lv_obj_get_screen(obj: Widget) -> Widget;
     fn lv_obj_get_parent(obj: Widget) -> Widget;
-    fn lv_obj_get_child(obj: Widget, index: i32) -> Widget;
     fn lv_obj_remove_style_all(obj: Widget);
     fn lv_obj_scroll_to_y(obj: Widget, y: i32, animate: c_uint);
     fn lv_obj_set_style_text_align(obj: Widget, align: c_uint, selector: u32);
@@ -166,8 +165,6 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
         dashboard_style_home(screen, BLACK, WHITE);
         let dashboard = lv_obj_get_screen(home_tile);
         let pages = lv_obj_get_parent(home_tile);
-        // board_show creates the Home and Settings tiles in this order before installing the dashboard.
-        server_settings::install(lv_obj_get_child(pages, 1), dashboard);
 
         let flight_slot = crate::dashboard::dashboard_group(screen, 22, 422, 436, 56);
         let panel = lv_obj_create(screen);

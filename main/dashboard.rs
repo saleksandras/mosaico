@@ -153,6 +153,7 @@ unsafe extern "C" fn detach_swipe_hint(event: Widget) {
 }
 
 struct Home {
+    wifi: crate::settings::WifiSummary,
     flights: *mut crate::flights::ui::Flights,
     calendar: *mut crate::calendar::ui::Calendar,
     date: Widget,
@@ -175,7 +176,11 @@ fn now_seconds() -> i64 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
+unsafe extern "C" fn mosaic_home_create(
+    tile: Widget,
+    settings_tile: Widget,
+    open_wifi: Callback,
+) -> *mut Home {
     static DIGITS: &[u8] = include_bytes!("fonts/clock-digits.ttf");
     unsafe {
         setenv(c"TZ".as_ptr(), weather::LOCAL_TZ.as_ptr(), 1);
@@ -197,9 +202,15 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
         text(location, &location_text);
         let credit = dashboard_label(panel, 32, 161, 180, 14, MUTED, false);
         text(credit, c"Open-Meteo");
+        let entries = crate::settings::install(settings_tile, open_wifi);
+        crate::server_settings::install(
+            entries.transcription,
+            entries.api_key,
+            lv_obj_get_screen(tile),
+        );
         let face = crate::face::install(tile);
-        let calendar = crate::calendar::ui::install(tile, face);
-        let flights = crate::flights::ui::install(tile, face.flight_slot);
+        let calendar = crate::calendar::ui::install(tile, face, entries.calendar);
+        let flights = crate::flights::ui::install(tile, face.flight_slot, entries.planes);
         lvgl::lv_obj_add_event_cb(
             lv_obj_get_screen(tile),
             show_swipe_hint,
@@ -207,6 +218,7 @@ unsafe extern "C" fn mosaic_home_create(tile: Widget) -> *mut Home {
             tile,
         );
         Box::into_raw(Box::new(Home {
+            wifi: entries.wifi,
             calendar,
             flights,
             date,
@@ -285,6 +297,7 @@ unsafe extern "C" fn mosaic_home_tick(model: *mut Home) {
     let clock = unsafe { dashboard_clock_read(&mut t) }.then_some(t);
     home.update_clock(clock);
     let online = unsafe { wifi_station_is_connected() };
+    home.wifi.refresh(online);
     unsafe {
         (*home.calendar).tick(online, clock.is_some());
         (*home.flights).tick(online, clock.is_some());

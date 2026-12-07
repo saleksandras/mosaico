@@ -10,6 +10,7 @@ use crate::{
     lvgl::*,
     pairing::Session,
     server_settings::button,
+    settings::Row,
 };
 use alloc::{
     boxed::Box,
@@ -26,8 +27,6 @@ unsafe extern "C" {
     fn lv_tiny_ttf_create_data(data: *const u8, bytes: usize, pixels: i32) -> Widget;
     #[cfg(target_os = "none")]
     fn lv_obj_set_style_text_font(obj: Widget, font: Widget, selector: u32);
-    fn lv_obj_get_parent(obj: Widget) -> Widget;
-    fn lv_obj_get_child(obj: Widget, index: i32) -> Widget;
     fn lv_obj_get_screen(obj: Widget) -> Widget;
     fn lv_obj_add_flag(obj: Widget, flags: u32);
     fn lv_label_set_recolor(obj: Widget, enabled: bool);
@@ -60,6 +59,7 @@ impl Source {
 }
 
 pub(crate) struct Calendar {
+    settings_subtitle: Widget,
     face: &'static Face,
     dashboard: Widget,
     management: Widget,
@@ -82,10 +82,8 @@ pub(crate) struct Calendar {
     dirty: bool,
 }
 
-pub(crate) unsafe fn install(home: Widget, face: &'static Face) -> *mut Calendar {
+pub(crate) unsafe fn install(home: Widget, face: &'static Face, entry: Row) -> *mut Calendar {
     unsafe {
-        let settings = lv_obj_get_child(lv_obj_get_parent(home), 1);
-        let entry = button(settings, 24, 256, 432, c"Calendar");
         let management = screen();
         let back = button(management, 16, 16, 84, c"Back");
         label(management, 124, 30, 320, "Calendars");
@@ -123,6 +121,7 @@ pub(crate) unsafe fn install(home: Widget, face: &'static Face) -> *mut Calendar
         let sources =
             core::array::from_fn(|i| nvs.as_ref().and_then(|n| load_feed(n, i)).map(Source::new));
         let model = Box::into_raw(Box::new(Calendar {
+            settings_subtitle: entry.subtitle,
             face,
             dashboard: lv_obj_get_screen(home),
             management,
@@ -144,8 +143,9 @@ pub(crate) unsafe fn install(home: Widget, face: &'static Face) -> *mut Calendar
             fetching: false,
             dirty: true,
         }));
+        (*model).show_feed_count();
         for (target, cb) in [
-            (entry, manage as Callback),
+            (entry.button, manage as Callback),
             (back, home_screen),
             (add, pair),
             (cancel, manage),
@@ -227,6 +227,7 @@ unsafe extern "C" fn forget(e: Widget) {
         };
         if Nvs::open(c"mosaic_calendar", true).is_some_and(|n| n.store::<Feed>(KEYS[i], None)) {
             ui.sources[i] = None;
+            ui.show_feed_count();
             ui.dirty = true;
             set(ui.note, "Calendar removed.");
         } else {
@@ -236,6 +237,16 @@ unsafe extern "C" fn forget(e: Widget) {
 }
 
 impl Calendar {
+    fn show_feed_count(&self) {
+        let prompt = "Manage connected calendars";
+        let count = self.sources.iter().flatten().count();
+        if count == 0 {
+            set(self.settings_subtitle, prompt);
+        } else {
+            set(self.settings_subtitle, &format!("{prompt} ({count})"));
+        }
+    }
+
     pub(super) fn connect(
         &mut self,
         f: Feed,
@@ -260,6 +271,7 @@ impl Calendar {
             source.next = seconds() + 900;
         }
         self.sources[i] = Some(source);
+        self.show_feed_count();
         self.dirty = true;
         Ok(())
     }

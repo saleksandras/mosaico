@@ -21,6 +21,7 @@ mod pairing;
 mod photo_jpeg;
 mod photo_store;
 mod server_settings;
+mod settings;
 mod voice;
 mod weather;
 mod whisper;

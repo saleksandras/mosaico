@@ -11,9 +11,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "wifi_station.h"
+#include "wifi_picker.h"
 
 // The home tile and its Rust model live for the life of the display.
-extern void *mosaic_home_create(lv_obj_t *home);
+extern void *mosaic_home_create(lv_obj_t *home, lv_obj_t *settings, lv_event_cb_t open_wifi);
 extern void mosaic_home_tick(void *model);
 extern void mosaic_weather_worker(void *model);
 extern void mosaic_draw_weather(lv_layer_t *layer, int32_t x, int32_t y, uint32_t symbol);
@@ -176,9 +177,9 @@ static void update_home(lv_timer_t *timer)
     mosaic_home_tick(lv_timer_get_user_data(timer));
 }
 
-void dashboard_install(lv_obj_t *home)
+void dashboard_install(lv_obj_t *home, lv_obj_t *settings)
 {
-    void *model = mosaic_home_create(home);
+    void *model = mosaic_home_create(home, settings, wifi_picker_open);
     mosaic_home_tick(model);
     lv_timer_create(update_home, 500, model);
 }
