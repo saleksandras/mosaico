@@ -8,7 +8,7 @@ use crate::{
     lvgl::*,
     motion::{self, Motion, Pose, Reaction},
     server_settings,
-    voice::{Outcome, Session},
+    voice::{Outcome, Request, Session},
 };
 use alloc::{boxed::Box, ffi::CString, format, sync::Arc};
 use chrono::NaiveDateTime;
@@ -51,14 +51,6 @@ const FRAMES: &[(Expression, u32)] = &[
     (Smile, 4_100),
     (Blink, 150),
 ];
-
-#[repr(C)]
-struct Area {
-    x1: i32,
-    y1: i32,
-    x2: i32,
-    y2: i32,
-}
 
 // Bounds of the animated features on the fixed 480 × 480 screen.
 const FEATURES: Area = Area {
@@ -103,7 +95,10 @@ unsafe extern "C" {
     fn lv_obj_get_screen(obj: Widget) -> Widget;
     fn lv_obj_get_parent(obj: Widget) -> Widget;
     fn lv_obj_remove_style_all(obj: Widget);
+    fn lv_obj_get_self_height(obj: Widget) -> i32;
+    fn lv_obj_set_style_text_line_space(obj: Widget, space: i32, selector: u32);
     fn lv_obj_scroll_to_y(obj: Widget, y: i32, animate: c_uint);
+    fn lv_obj_get_scroll_bottom(obj: Widget) -> i32;
     fn lv_obj_set_style_text_align(obj: Widget, align: c_uint, selector: u32);
     fn lv_label_set_long_mode(obj: Widget, mode: c_uint);
     #[cfg(target_os = "none")]
@@ -144,6 +139,9 @@ pub(crate) struct Face {
     pose: Cell<Pose>,
     panel: Widget,
     message: Widget,
+    line_height: i32,
+    retry_button: Widget,
+    retry_question: RefCell<Option<CString>>,
     pub(crate) flight_slot: Widget,
     reminder_label: Widget,
     reminders: RefCell<Reminders>,
@@ -169,10 +167,10 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
         let flight_slot = crate::dashboard::dashboard_group(screen, 22, 422, 436, 56);
         let panel = lv_obj_create(screen);
         lv_obj_remove_style_all(panel);
-        lv_obj_set_pos(panel, 28, 332);
-        lv_obj_set_size(panel, 424, 131);
+        lv_obj_set_pos(panel, 28, 319);
         let message = lv_label_create(panel);
-        lv_obj_set_width(message, 418);
+        lv_obj_set_width(message, 424);
+        lv_obj_set_style_text_line_space(message, 0, 0);
         lv_obj_set_style_text_align(message, 2, 0); // LV_TEXT_ALIGN_CENTER
         let reminder_label = label(screen, 22, 415, 436, "");
         lv_obj_set_style_text_align(reminder_label, 2, 0);
@@ -188,8 +186,14 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
                 lv_obj_set_style_text_font(reminder_label, font, 0);
             }
         }
+        // LVGL measures an empty label as one line of the selected font.
+        lv_label_set_text(message, c"".as_ptr());
+        let line_height = lv_obj_get_self_height(message).max(1);
+        lv_obj_set_size(panel, 424, 5 * line_height);
         crate::dashboard::dashboard_set_visible(panel, false);
 
+        let retry_button = server_settings::button(screen, 145, 409, 190, c"Retry answer");
+        crate::dashboard::dashboard_set_visible(retry_button, false);
         let breathing = BreathingScreen::new(screen);
         let face = Box::into_raw(Box::new(Face {
             screen,
@@ -202,6 +206,9 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
             pose: Cell::new(Pose::default()),
             panel,
             message,
+            line_height,
+            retry_button,
+            retry_question: RefCell::new(None),
             flight_slot,
             reminder_label,
             reminders: RefCell::default(),
@@ -226,6 +233,8 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
         lv_obj_remove_flag(home_tile, SCROLL_CHAIN_HOR | GESTURE_BUBBLE);
         lv_obj_add_event_cb(home_tile, navigate, GESTURE, face);
         lv_obj_add_event_cb(panel, dismiss, CLICKED, face);
+        lv_obj_add_event_cb(panel, align_message, SCROLL_END, face);
+        lv_obj_add_event_cb(retry_button, retry_answer, CLICKED, face);
         let timer = lv_timer_create(tick, FRAMES[0].1, face);
         if !timer.is_null() {
             lv_obj_add_event_cb(screen, resume_animation, SCREEN_LOADED, timer);
@@ -408,6 +417,26 @@ impl Face {
         }
     }
 
+    fn set_retry(&self, question: Option<CString>) {
+        let visible = question.is_some();
+        self.retry_question.replace(question);
+        unsafe {
+            let lines = if visible { 3 } else { 5 };
+            lv_obj_set_size(self.panel, 424, lines * self.line_height);
+            crate::dashboard::dashboard_set_visible(self.retry_button, visible);
+        }
+    }
+
+    fn answer_failed(&self, question: CString, reason: &str, partial: &str) {
+        let mut text = format!("{reason}\n\n{}", question.to_string_lossy());
+        if !partial.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(partial);
+        }
+        self.message(&CString::new(text).unwrap());
+        self.set_retry(Some(question));
+    }
+
     fn set_wave(&self, wave: Option<[u32; 5]>) {
         let old = self.wave.replace(wave);
         if old != wave {
@@ -441,6 +470,7 @@ impl Face {
                 lv_screen_load(self.screen);
             }
         }
+        self.set_retry(None);
         self.press_started.set(unsafe { lv_tick_get() });
         if !ai_button::still_held(press) {
             self.short_tap();
@@ -448,7 +478,7 @@ impl Face {
         }
         let session = server_settings::load()
             .ok_or("Set your Mac's address in Settings > Transcription server.")
-            .and_then(|server| Session::start(press, server));
+            .and_then(|server| Session::start(Request::Record { press, server }));
         match session {
             Ok(session) => {
                 self.session.replace(Some(session));
@@ -469,6 +499,7 @@ impl Face {
 
     fn dismiss(&self) {
         self.clear_touch();
+        self.set_retry(None);
         if let Some(session) = self.session.take() {
             session.cancel();
         }
@@ -484,6 +515,37 @@ impl Face {
                 lv_screen_load(target);
             }
         }
+    }
+}
+
+unsafe extern "C" fn align_message(event: Widget) {
+    unsafe {
+        let face = &*lv_event_get_user_data(event).cast::<Face>();
+        let offset = lv_obj_get_scroll_y(face.panel);
+        // Let LVGL finish its elastic return when the swipe went past either end.
+        if offset <= 0 || lv_obj_get_scroll_bottom(face.panel) < 0 {
+            return;
+        }
+        let height = face.line_height;
+        let nearest = (offset + height / 2) / height * height;
+        if nearest != offset {
+            lv_obj_scroll_to_y(face.panel, nearest, 0);
+        }
+    }
+}
+
+unsafe extern "C" fn retry_answer(event: Widget) {
+    let face = unsafe { &*lv_event_get_user_data(event).cast::<Face>() };
+    let Some(question) = face.retry_question.take() else {
+        return;
+    };
+    match Session::start(Request::Retry(question.clone())) {
+        Ok(session) => {
+            face.set_retry(None);
+            face.session.replace(Some(session));
+            face.message(c"Thinking...");
+        }
+        Err(reason) => face.answer_failed(question, reason, ""),
     }
 }
 
@@ -570,16 +632,29 @@ unsafe extern "C" fn resume_animation(event: Widget) {
 unsafe extern "C" fn poll_inputs(timer: Widget) {
     let face = unsafe { &*lv_timer_get_user_data(timer).cast::<Face>() };
     let input = ai_button::read();
-    // The worker only publishes audio levels and its result. All widgets stay on the LVGL task.
+    // All widgets stay on the LVGL task, including progressive answer updates.
     let session = face.session.borrow().clone();
     if let Some(session) = session {
         if let Some(outcome) = session.take_result() {
-            face.session.take();
+            if !matches!(outcome, Outcome::Progress(_)) {
+                face.session.take();
+            }
             match outcome {
                 Outcome::ShortTap => face.short_tap(),
-                Outcome::Message(text) => {
+                Outcome::Progress(text) | Outcome::Message(text) => {
                     face.set_wave(None);
-                    face.message(&text);
+                    // The panel is already visible. Keep its scroll position as words arrive.
+                    unsafe {
+                        lv_label_set_text(face.message, text.as_ptr());
+                    }
+                }
+                Outcome::AnswerFailed {
+                    question,
+                    reason,
+                    partial,
+                } => {
+                    face.set_wave(None);
+                    face.answer_failed(question, reason, &partial);
                 }
             }
         } else if session

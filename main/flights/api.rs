@@ -1,10 +1,7 @@
 use super::{Plane, read_states, settings::Config};
 use crate::device::seconds;
 use alloc::{format, vec::Vec};
-use core::{
-    ffi::{CStr, c_char, c_int, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 
 const HOST: &core::ffi::CStr = c"opensky-network.org";
 const MAX_RESPONSE: usize = 128 * 1024;
@@ -13,31 +10,11 @@ pub(super) const RATE_LIMIT_MESSAGE: &str =
     "OpenSky rate limit reached. Checks resume automatically.";
 const INVALID: &str = "Incomplete OpenSky response. Retrying.";
 
-type Handle = *mut c_void;
 unsafe extern "C" {
-    fn esp_transport_ssl_init() -> Handle;
-    fn esp_crt_bundle_attach(conf: Handle) -> c_int;
-    fn esp_transport_ssl_crt_bundle_attach(
-        t: Handle,
-        attach: unsafe extern "C" fn(Handle) -> c_int,
-    );
-    fn esp_transport_connect(t: Handle, host: *const c_char, port: c_int, timeout: c_int) -> c_int;
-    fn esp_transport_read(t: Handle, buf: *mut u8, size: c_int, timeout: c_int) -> c_int;
-    fn esp_transport_write(t: Handle, buf: *const u8, size: c_int, timeout: c_int) -> c_int;
-    fn esp_transport_destroy(t: Handle) -> c_int;
     fn time(out: *mut i64) -> i64;
 }
 pub(super) fn utc() -> i64 {
     unsafe { time(ptr::null_mut()) }
-}
-
-struct Tls(Handle);
-impl Drop for Tls {
-    fn drop(&mut self) {
-        unsafe {
-            esp_transport_destroy(self.0);
-        }
-    }
 }
 
 pub(super) struct Failure {
@@ -159,17 +136,7 @@ fn response(bytes: &[u8], eof: bool) -> Result<Option<Vec<u8>>, Failure> {
 }
 
 pub(super) fn get(host: &CStr, path: &str, limit: usize) -> Result<Vec<u8>, Failure> {
-    let handle = unsafe { esp_transport_ssl_init() };
-    if handle.is_null() {
-        return Err(NETWORK.into());
-    }
-    let tls = Tls(handle);
-    unsafe {
-        esp_transport_ssl_crt_bundle_attach(tls.0, esp_crt_bundle_attach);
-        if esp_transport_connect(tls.0, host.as_ptr(), 443, 8000) != 0 {
-            return Err(NETWORK.into());
-        }
-    }
+    let mut tls = crate::tls::Tls::connect(host).ok_or(NETWORK)?;
     let request = format!(
         "GET {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
         host.to_str().expect("ASCII API hostname")
@@ -177,7 +144,7 @@ pub(super) fn get(host: &CStr, path: &str, limit: usize) -> Result<Vec<u8>, Fail
     let mut data = request.as_bytes();
     let deadline = seconds() + 12;
     while !data.is_empty() && seconds() < deadline {
-        let n = unsafe { esp_transport_write(tls.0, data.as_ptr(), data.len() as i32, 2000) };
+        let n = tls.write(data, 2000);
         if n <= 0 {
             return Err(NETWORK.into());
         }
@@ -186,7 +153,7 @@ pub(super) fn get(host: &CStr, path: &str, limit: usize) -> Result<Vec<u8>, Fail
     let mut bytes = Vec::new();
     let mut buf = [0; 2048];
     while seconds() < deadline {
-        let n = unsafe { esp_transport_read(tls.0, buf.as_mut_ptr(), buf.len() as i32, 1000) };
+        let n = tls.read(&mut buf, 1000);
         if n < -1 {
             return Err(NETWORK.into());
         }

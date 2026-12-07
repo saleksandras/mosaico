@@ -59,13 +59,19 @@ Tap **Capture** to save what you see in the preview as a 480 × 480 JPEG on the 
 
 Tap **Gallery** on the camera screen to see the newest photo, even with the camera module detached. Swipe left for older photos or right for newer ones, or use **Older** and **Newer**. Tap **Camera** to resume the preview or swipe down to return to the face. If the preview fails to start, tap **Retry** to try again. Files are numbered in `/nand/mosaic-photos/` and storage capacity depends on their compressed sizes.
 
-## Voice transcription
+## Voice transcription and OpenAI answers
 
-Hold the physical **AI** button on the face or weather dashboard and speak. The mouth responds to the microphone level. A quick tap briefly shows the listening face without sending a clip. Release the button to send the clip to your Mac and see the transcript beneath the face. Swipe the text to read a longer result. Tap to dismiss it or hold AI again to dictate another phrase. [Set up Whisper on your Mac](WHISPER_SERVER.md).
+First, [set up Whisper on your Mac](WHISPER_SERVER.md) and enter its address in **Settings → Transcription server**. You can dictate without an OpenAI key.
 
-| Hold AI and speak | Release to see the transcript |
-| --- | --- |
-| ![Listening face with five bars showing the microphone level](docs/screenshots/listening.png) | ![The transcript beneath the face reads “Remember to water the plants.”](docs/screenshots/transcript.png) |
+From the face or weather dashboard, **hold AI** and speak. The bars move with your voice. Release the button to send the recording to Whisper on your Mac. A quick tap shows the listening face without sending audio.
+
+| Hold AI to speak | Transcript from Whisper | Optional OpenAI reply |
+| --- | --- | --- |
+| ![Listening face with five bars showing the microphone level](docs/screenshots/listening.png) | ![Mosaic shows the transcript “Could you give me some advice?”](docs/screenshots/transcript.png) | ![Four lines of an answer beneath the smiling face, beginning “What's going on? Tell me a little about the situation”](docs/screenshots/openai-answer.png) |
+
+With a key saved, Mosaic sends the transcript directly to OpenAI over HTTPS using your API credits. The reply replaces the transcript as it streams in. **Swipe the text** to read more, **tap** to dismiss, or use **Retry answer** to resend the same question without recording again.
+
+To enable answers, open **Settings → OpenAI API key** and follow the [illustrated setup guide](WHISPER_SERVER.md#5-enable-openai-answers-on-mosaic). First-time setup permanently dedicates one eFuse slot to encryption if you confirm. Before pasting a key on your phone, compare the certificate fingerprint with the one on Mosaic. If you can’t verify it, choose **Type on device**. **Remove key** returns Mosaic to transcription only.
 
 ## Clock, weather, and calendar
 
@@ -193,7 +199,7 @@ Connect the ESP-Mosaico using a USB-C data cable. With only this ESP board conne
 idf.py flash
 ```
 
-Use this full flash command when upgrading from the old layout so ESP-IDF writes both the new partition table and the firmware. The NVS and PHY data partitions keep their original addresses and sizes, so this upgrade requires no full-chip erase.
+Use this full flash command when upgrading so ESP-IDF writes both the partition table and the firmware. The original NVS and PHY data keep their addresses and sizes. The OpenAI key uses a 24 KiB encrypted NVS partition at `0x410000` (`voice_keys`) or, when that space is occupied, a second 24 KiB area at `0xFFA000` (`voice_spare`). New setup requires an empty area. Flashing this build does not program any eFuse. [Recover from a key storage warning](WHISPER_SERVER.md#key-storage-warnings) without erasing flash.
 
 If ESP-IDF cannot find the board, run `ls /dev/cu.*` with the board disconnected to see the existing ports. Power the board off, reconnect it by USB, and hold BOOT while powering it on. Release BOOT.
 

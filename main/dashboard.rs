@@ -154,6 +154,7 @@ unsafe extern "C" fn detach_swipe_hint(event: Widget) {
 
 struct Home {
     wifi: crate::settings::WifiSummary,
+    key_setup: &'static crate::server_settings::KeySetup,
     flights: *mut crate::flights::ui::Flights,
     calendar: *mut crate::calendar::ui::Calendar,
     date: Widget,
@@ -183,6 +184,7 @@ unsafe extern "C" fn mosaic_home_create(
 ) -> *mut Home {
     static DIGITS: &[u8] = include_bytes!("fonts/clock-digits.ttf");
     unsafe {
+        lvgl::align_display_updates(tile);
         setenv(c"TZ".as_ptr(), weather::LOCAL_TZ.as_ptr(), 1);
         tzset();
         dashboard_style_home(tile, BACKGROUND, CREAM);
@@ -203,7 +205,7 @@ unsafe extern "C" fn mosaic_home_create(
         let credit = dashboard_label(panel, 32, 161, 180, 14, MUTED, false);
         text(credit, c"Open-Meteo");
         let entries = crate::settings::install(settings_tile, open_wifi);
-        crate::server_settings::install(
+        let key_setup = crate::server_settings::install(
             entries.transcription,
             entries.api_key,
             lv_obj_get_screen(tile),
@@ -219,6 +221,7 @@ unsafe extern "C" fn mosaic_home_create(
         );
         Box::into_raw(Box::new(Home {
             wifi: entries.wifi,
+            key_setup,
             calendar,
             flights,
             date,
@@ -298,6 +301,7 @@ unsafe extern "C" fn mosaic_home_tick(model: *mut Home) {
     home.update_clock(clock);
     let online = unsafe { wifi_station_is_connected() };
     home.wifi.refresh(online);
+    home.key_setup.tick(online);
     unsafe {
         (*home.calendar).tick(online, clock.is_some());
         (*home.flights).tick(online, clock.is_some());

@@ -1,8 +1,8 @@
 use crate::{
-    ai_button, audio,
+    ai_button, audio, openai, server_settings,
     whisper::{self, Failure, SAMPLE_RATE},
 };
-use alloc::{boxed::Box, ffi::CString, sync::Arc};
+use alloc::{boxed::Box, ffi::CString, format, string::String, sync::Arc};
 use core::{
     ffi::{c_char, c_int, c_void},
     net::SocketAddrV4,
@@ -10,7 +10,7 @@ use core::{
     slice,
     sync::atomic::{
         AtomicBool, AtomicPtr, AtomicU32,
-        Ordering::{Acquire, Relaxed, Release},
+        Ordering::{AcqRel, Acquire, Relaxed, Release},
     },
 };
 
@@ -114,47 +114,54 @@ impl Drop for Clip {
     }
 }
 
+pub(super) enum Request {
+    Record { press: u32, server: SocketAddrV4 },
+    Retry(CString),
+}
+
 pub(super) enum Outcome {
+    Progress(CString),
+    AnswerFailed {
+        question: CString,
+        reason: Failure,
+        partial: String,
+    },
     ShortTap,
     Message(CString),
 }
 
 pub(super) struct Session {
-    press: u32,
-    server: SocketAddrV4,
     cancelled: AtomicBool,
     pub level: AtomicU32,
     pub transcribing: AtomicBool,
-    // The worker publishes one boxed outcome. The UI or the last Arc takes ownership.
+    // A single-slot mailbox coalesces fast answer updates between LVGL ticks.
     result: AtomicPtr<Outcome>,
 }
 
 impl Session {
-    pub fn start(press: u32, server: SocketAddrV4) -> Result<Arc<Self>, Failure> {
-        if !audio::ready() {
+    pub fn start(request: Request) -> Result<Arc<Self>, Failure> {
+        if matches!(request, Request::Record { .. }) && !audio::ready() {
             return Err("Starting audio. Press AI again in a moment.");
         }
         if !unsafe { wifi_station_is_connected() } {
-            return Err("Connect to Wi-Fi in Settings, then hold AI.");
+            return Err("Connect to Wi-Fi in Settings.");
         }
         if BUSY.swap(true, Acquire) {
-            return Err("Finishing the last recording. Try again in a moment.");
+            return Err("Voice request still closing. Try again in a moment.");
         }
         let session = Arc::new(Self {
-            press,
-            server,
             cancelled: AtomicBool::new(false),
             level: AtomicU32::new(0),
             transcribing: AtomicBool::new(false),
             result: AtomicPtr::new(ptr::null_mut()),
         });
-        let arg = Arc::into_raw(session.clone());
+        let arg = Box::into_raw(Box::new((session.clone(), request)));
         let status = unsafe {
             xTaskCreatePinnedToCore(
                 worker,
                 c"voice".as_ptr(),
-                12_288,
-                arg.cast_mut().cast(),
+                16_384,
+                arg.cast(),
                 4,
                 ptr::null_mut(),
                 i32::MAX,
@@ -162,10 +169,10 @@ impl Session {
         };
         if status != 1 {
             unsafe {
-                drop(Arc::from_raw(arg));
+                drop(Box::from_raw(arg));
             }
             BUSY.store(false, Release);
-            return Err("Could not start recording. Try again.");
+            return Err("Could not start the voice request.");
         }
         Ok(session)
     }
@@ -183,23 +190,30 @@ impl Session {
         }
     }
 
-    fn holding(&self) -> bool {
-        !self.cancelled.load(Relaxed) && ai_button::still_held(self.press)
+    fn publish(&self, outcome: Outcome) {
+        let old = self.result.swap(Box::into_raw(Box::new(outcome)), AcqRel);
+        if !old.is_null() {
+            unsafe { drop(Box::from_raw(old)) };
+        }
     }
 
-    fn record(&self) -> Result<Option<Clip>, Failure> {
-        if !self.holding() {
+    fn holding(&self, press: u32) -> bool {
+        !self.cancelled.load(Relaxed) && ai_button::still_held(press)
+    }
+
+    fn record(&self, press: u32) -> Result<Option<Clip>, Failure> {
+        if !self.holding(press) {
             return Ok(None);
         }
         let mut clip = Clip::new()?;
         let _codec = audio::lock_codec(1000).ok_or("Audio is busy. Hold AI and try again.")?;
-        if !self.holding() {
+        if !self.holding(press) {
             return Ok(None);
         }
         let mic = Microphone::open()?;
         let mut block = [0_i16; BLOCK];
         let mut peak = 0;
-        while clip.samples < MAX_SAMPLES && self.holding() {
+        while clip.samples < MAX_SAMPLES && self.holding(press) {
             if unsafe {
                 esp_codec_dev_read(mic.0, block.as_mut_ptr(), size_of_val(&block) as c_int)
             } != 0
@@ -207,7 +221,7 @@ impl Session {
                 return Err("Microphone read failed. Try again.");
             }
             // Discard a block straddling release, including an immediate second press.
-            if !self.holding() {
+            if !self.holding(press) {
                 break;
             }
             let amplitude = block
@@ -228,17 +242,42 @@ impl Session {
         Ok(Some(clip))
     }
 
-    fn run(&self) -> Result<Outcome, Failure> {
-        // The microphone is closed before any network I/O.
-        let Some(clip) = self.record()? else {
-            return Ok(Outcome::ShortTap);
+    fn run(&self, request: Request) -> Result<Outcome, Failure> {
+        let cancelled = || self.cancelled.load(Relaxed);
+        let question = match request {
+            Request::Record { press, server } => {
+                let Some(clip) = self.record(press)? else {
+                    return Ok(Outcome::ShortTap);
+                };
+                if cancelled() {
+                    return Err("Cancelled");
+                }
+                self.transcribing.store(true, Release);
+                whisper::transcribe(server, clip.pcm(), cancelled)?
+            } // Release the recording buffer before opening a TLS connection.
+            Request::Retry(question) => question,
         };
-        if self.cancelled.load(Relaxed) {
+        if cancelled() {
             return Err("Cancelled");
         }
-        self.transcribing.store(true, Release);
-        whisper::transcribe(self.server, clip.pcm(), || self.cancelled.load(Relaxed))
-            .map(Outcome::Message)
+        let Some(key) = server_settings::api_key() else {
+            return Ok(Outcome::Message(question));
+        };
+        let text = question.to_str().map_err(|_| "Invalid transcript.")?;
+        self.publish(Outcome::Progress(
+            CString::new(format!("{text}\n\nThinking...")).unwrap(),
+        ));
+        let mut answer = String::new();
+        match openai::answer(text, &key, cancelled, &mut answer, |answer| {
+            self.publish(Outcome::Progress(CString::new(answer).unwrap()));
+        }) {
+            Ok(()) => Ok(Outcome::Message(CString::new(answer).unwrap())),
+            Err(reason) => Ok(Outcome::AnswerFailed {
+                question,
+                reason,
+                partial: answer,
+            }),
+        }
     }
 }
 
@@ -250,14 +289,12 @@ impl Drop for Session {
 
 extern "C" fn worker(arg: Handle) {
     {
-        let session = unsafe { Arc::from_raw(arg.cast::<Session>()) };
+        let (session, request) = *unsafe { Box::from_raw(arg.cast::<(Arc<Session>, Request)>()) };
         let result = session
-            .run()
+            .run(request)
             .unwrap_or_else(|message| Outcome::Message(CString::new(message).unwrap()));
         BUSY.store(false, Release);
-        session
-            .result
-            .store(Box::into_raw(Box::new(result)), Release);
+        session.publish(result);
     }
     unsafe {
         vTaskDelete(ptr::null_mut());

@@ -28,12 +28,20 @@ pub(crate) fn seconds() -> i64 {
     (unsafe { esp_timer_get_time() }) / 1_000_000
 }
 pub(crate) fn spawn<T>(name: &CStr, task: T, entry: extern "C" fn(*mut c_void)) -> bool {
+    spawn_with_stack(name, task, entry, 16384)
+}
+pub(crate) fn spawn_with_stack<T>(
+    name: &CStr,
+    task: T,
+    entry: extern "C" fn(*mut c_void),
+    stack_bytes: u32,
+) -> bool {
     let arg = Box::into_raw(Box::new(task));
     if unsafe {
         xTaskCreatePinnedToCore(
             entry,
             name.as_ptr(),
-            16384,
+            stack_bytes,
             arg.cast(),
             3,
             ptr::null_mut(),

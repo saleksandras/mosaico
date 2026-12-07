@@ -76,6 +76,21 @@ pub(super) unsafe fn action(
     primary: bool,
 ) -> Widget {
     unsafe {
+        let button = action_button(parent, x, y, width, title, primary);
+        lv_obj_add_event_cb(button, click, CLICKED, ptr::null_mut());
+        button
+    }
+}
+
+pub(super) unsafe fn action_button(
+    parent: Widget,
+    x: i32,
+    y: i32,
+    width: i32,
+    title: &CStr,
+    primary: bool,
+) -> Widget {
+    unsafe {
         let button = lv_button_create(parent);
         lv_obj_remove_style_all(button);
         lv_obj_set_pos(button, x, y);
@@ -91,7 +106,6 @@ pub(super) unsafe fn action(
         let label = lv_label_create(button);
         lv_label_set_text(label, title.as_ptr());
         lv_obj_center(label);
-        lv_obj_add_event_cb(button, click, CLICKED, ptr::null_mut());
         button
     }
 }

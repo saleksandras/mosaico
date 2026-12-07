@@ -1,5 +1,5 @@
 // Temporary setup form served on the board's Wi-Fi address.
-use crate::device::{seconds, spawn, vTaskDelete};
+use crate::device::{seconds, spawn_with_stack, vTaskDelete};
 use crate::{dashboard::Widget, lvgl::*, server_settings::button};
 use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 use core::{
@@ -8,6 +8,10 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
+use zeroize::Zeroizing;
+
+mod certificate;
+mod https;
 
 #[repr(C)]
 struct Address {
@@ -38,9 +42,10 @@ unsafe extern "C" {
     fn lwip_close(fd: c_int) -> c_int;
 }
 
-struct Socket(c_int);
+struct Socket(c_int, Option<https::Tls>);
 impl Drop for Socket {
     fn drop(&mut self) {
+        self.1.take();
         unsafe {
             lwip_close(self.0);
         }
@@ -77,7 +82,7 @@ impl Socket {
         if fd < 0 {
             return None;
         }
-        let socket = Self(fd);
+        let socket = Self(fd, None);
         if unsafe {
             lwip_bind(fd, &addr, len) != 0
                 || lwip_listen(fd, 2) != 0
@@ -114,10 +119,19 @@ impl Socket {
                 if seconds() >= deadline {
                     return;
                 }
-                if !self.ready(8) {
-                    continue;
-                }
-                let n = unsafe { lwip_send(self.0, bytes.as_ptr(), bytes.len().min(4096), 8) };
+                let chunk = &bytes[..bytes.len().min(4096)];
+                let n = if let Some(tls) = &self.1 {
+                    let n = tls.write(chunk);
+                    if https::retry(self, n) {
+                        continue;
+                    }
+                    n
+                } else {
+                    if !self.ready(8) {
+                        continue;
+                    }
+                    unsafe { lwip_send(self.0, chunk.as_ptr(), chunk.len(), 8) }
+                };
                 if n <= 0 {
                     return;
                 }
@@ -163,6 +177,8 @@ enum Page {
     Live,
 }
 
+type CertificateReady = Box<dyn FnOnce(&Session, Option<[u8; 32]>)>;
+
 struct Server<F> {
     listener: Socket,
     host: String,
@@ -170,13 +186,32 @@ struct Server<F> {
     session: Arc<Session>,
     page: Page,
     success: &'static str,
+    certificate_ready: Option<CertificateReady>,
     submit: F,
 }
 pub(crate) fn start<F>(page: String, success: &'static str, submit: F) -> Option<Arc<Session>>
 where
     F: Fn(&[u8], &Session) -> Result<Submission, &'static str> + 'static,
 {
-    serve_page(Page::Cached(page), success, move |req, session| {
+    cached(page, success, None, submit)
+}
+
+pub(crate) fn start_https(
+    page: String,
+    success: &'static str,
+    ready: impl FnOnce(&Session, Option<[u8; 32]>) + 'static,
+    submit: impl Fn(&[u8], &Session) -> Result<Submission, &'static str> + 'static,
+) -> Option<Arc<Session>> {
+    cached(page, success, Some(Box::new(ready)), submit)
+}
+
+fn cached(
+    page: String,
+    success: &'static str,
+    ready: Option<CertificateReady>,
+    submit: impl Fn(&[u8], &Session) -> Result<Submission, &'static str> + 'static,
+) -> Option<Arc<Session>> {
+    serve_page(Page::Cached(page), success, ready, move |req, session| {
         let Request::Submit(data) = req else {
             return Err("Use the form on Mosaic.");
         };
@@ -188,19 +223,35 @@ pub(crate) fn start_live<F>(handle: F) -> Option<Arc<Session>>
 where
     F: Fn(Request, &Session) -> Result<Submission, &'static str> + 'static,
 {
-    serve_page(Page::Live, "", handle)
+    serve_page(Page::Live, "", None, handle)
 }
 
-fn serve_page<F>(page: Page, success: &'static str, submit: F) -> Option<Arc<Session>>
+fn serve_page<F>(
+    page: Page,
+    success: &'static str,
+    certificate_ready: Option<CertificateReady>,
+    submit: F,
+) -> Option<Arc<Session>>
 where
     F: Fn(Request, &Session) -> Result<Submission, &'static str> + 'static,
 {
     let (listener, host) = Socket::bind()?;
-    let path = format!("/{:08x}{:08x}", unsafe { esp_random() }, unsafe {
-        esp_random()
-    });
+    let scheme = if certificate_ready.is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    let path = unsafe {
+        format!(
+            "/{:08x}{:08x}{:08x}{:08x}",
+            esp_random(),
+            esp_random(),
+            esp_random(),
+            esp_random()
+        )
+    };
     let session = Arc::new(Session {
-        url: format!("http://{host}{path}"),
+        url: format!("{scheme}://{host}{path}"),
         opened: AtomicU32::new(seconds() as u32),
         closed: AtomicBool::new(false),
     });
@@ -211,12 +262,19 @@ where
         session: session.clone(),
         page,
         success,
+        certificate_ready,
         submit,
     };
-    spawn(c"mosaic_setup", server, serve::<F>).then_some(session)
+    // The HTTPS worker also signs a P-256 certificate and performs the handshake.
+    let stack_bytes = if server.certificate_ready.is_some() {
+        32768
+    } else {
+        16384
+    };
+    spawn_with_stack(c"mosaic_setup", server, serve::<F>, stack_bytes).then_some(session)
 }
 pub(crate) fn decode(s: &str) -> Option<String> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(s.len());
     let mut iter = s.bytes();
     while let Some(b) = iter.next() {
         out.push(match b {
@@ -240,12 +298,26 @@ fn request<'a>(
     data: &'a [u8],
     host: &str,
     path: &str,
+    secure: bool,
 ) -> Result<Option<Request<'a>>, &'static str> {
     let mut headers = [httparse::EMPTY_HEADER; 32];
     let mut req = httparse::Request::new(&mut headers);
     let httparse::Status::Complete(n) = req.parse(data).map_err(|_| "Invalid request.")? else {
         return Ok(None);
     };
+    if secure
+        && ["Host", "Origin", "Content-Type", "Content-Length"]
+            .iter()
+            .any(|name| {
+                req.headers
+                    .iter()
+                    .filter(|h| h.name.eq_ignore_ascii_case(name))
+                    .nth(1)
+                    .is_some()
+            })
+    {
+        return Err("Invalid request.");
+    }
     let header = |name: &str| {
         req.headers
             .iter()
@@ -265,10 +337,14 @@ fn request<'a>(
     match req.method {
         Some("GET") => Ok(Some(Request::Page)),
         Some("POST") => {
+            let origin_ok = match header("Origin") {
+                Some(origin) if secure => origin.strip_prefix(b"https://") == Some(host.as_bytes()),
+                Some(origin) => origin.strip_prefix(b"http://") == Some(host.as_bytes()),
+                None => !secure,
+            };
             if header("Transfer-Encoding").is_some()
                 || header("Content-Type") != Some(b"application/x-www-form-urlencoded")
-                || header("Origin")
-                    .is_some_and(|s| s.strip_prefix(b"http://") != Some(host.as_bytes()))
+                || !origin_ok
             {
                 return Err("Use the form on Mosaic.");
             }
@@ -290,19 +366,27 @@ impl<F: Fn(Request, &Session) -> Result<Submission, &'static str>> Server<F> {
         self.session.active()
     }
     fn handle(&mut self, socket: Socket) {
-        let mut buf = vec![0; 6144];
+        let mut buf = Zeroizing::new(vec![0; 6144]);
         let mut used = 0;
         let deadline = seconds() + 6;
         while self.active() && seconds() < deadline && used < buf.len() {
-            if !socket.ready(1) {
-                continue;
-            }
-            let n = unsafe { lwip_recv(socket.0, buf[used..].as_mut_ptr(), buf.len() - used, 8) };
+            let n = if let Some(tls) = &socket.1 {
+                let n = tls.read(&mut buf[used..]);
+                if https::retry(&socket, n) {
+                    continue;
+                }
+                n
+            } else {
+                if !socket.ready(1) {
+                    continue;
+                }
+                unsafe { lwip_recv(socket.0, buf[used..].as_mut_ptr(), buf.len() - used, 8) }
+            };
             if n <= 0 {
                 break;
             }
             used += n as usize;
-            let req = match request(&buf[..used], &self.host, &self.path) {
+            let req = match request(&buf[..used], &self.host, &self.path, socket.1.is_some()) {
                 Ok(None) => continue,
                 Ok(Some(Request::Page)) => {
                     if let Page::Cached(page) = &self.page {
@@ -365,13 +449,39 @@ impl<F: Fn(Request, &Session) -> Result<Submission, &'static str>> Server<F> {
         }
     }
     fn run(&mut self) {
+        // Generate the ephemeral certificate on the setup task, off LVGL's stack.
+        let identity = if let Some(ready) = self.certificate_ready.take() {
+            let id = self
+                .host
+                .split_once(':')
+                .and_then(|(ip, _)| ip.parse().ok())
+                .and_then(certificate::Identity::generate);
+            ready(
+                &self.session,
+                id.as_ref().map(certificate::Identity::fingerprint),
+            );
+            let Some(id) = id else {
+                self.session.closed.store(true, Ordering::Release);
+                return;
+            };
+            Some(id)
+        } else {
+            None
+        };
         while self.active() {
             if !self.listener.ready(1) {
                 continue;
             }
             let fd = unsafe { lwip_accept(self.listener.0, ptr::null_mut(), ptr::null_mut()) };
             if fd >= 0 {
-                self.handle(Socket(fd));
+                let mut socket = Socket(fd, None);
+                if let Some(id) = &identity {
+                    let Some(tls) = https::Tls::accept(&socket, id, &self.session) else {
+                        continue;
+                    };
+                    socket.1 = Some(tls);
+                }
+                self.handle(socket);
             }
         }
     }
@@ -424,17 +534,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn secure_form_requires_the_current_url_and_one_matching_https_origin() {
+        let host = "192.168.1.42:50000";
+        let path = "/0123456789abcdef0123456789abcdef";
+        let origin = format!("Origin: https://{host}\r\n");
+        let post = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 8\r\n\r\nkey=test"
+        );
+        assert!(matches!(
+            request(post.as_bytes(), host, path, true),
+            Ok(Some(Request::Submit(b"key=test")))
+        ));
+        for wrong in [
+            post.replace(&origin, ""),
+            post.replace("https://", "http://"),
+            post.replace("https://", "https://other."),
+            post.replace(&origin, &origin.repeat(2)),
+            post.replace(path, "/old-session"),
+            post.replace("Host: ", "Host: wrong."),
+        ] {
+            assert!(request(wrong.as_bytes(), host, path, true).is_err());
+        }
+    }
+
+    #[test]
     fn readings_use_only_the_active_pairing_address_and_get_method() {
         let host = "192.168.1.42:50000";
         let path = "/0123456789abcdef";
         let get = format!("GET {path}?readings HTTP/1.1\r\nHost: {host}\r\n\r\n");
         assert!(matches!(
-            request(get.as_bytes(), host, path),
+            request(get.as_bytes(), host, path, false),
             Ok(Some(Request::Readings))
         ));
-        assert!(request(get.as_bytes(), host, "/expired").is_err());
-        assert!(request(get.as_bytes(), "other-host", path).is_err());
-        assert!(request(get.replace("GET", "POST").as_bytes(), host, path).is_err());
+        assert!(request(get.as_bytes(), host, "/expired", false).is_err());
+        assert!(request(get.as_bytes(), "other-host", path, false).is_err());
+        assert!(request(get.replace("GET", "POST").as_bytes(), host, path, false).is_err());
     }
 
     #[test]
@@ -448,20 +582,20 @@ mod tests {
         );
         for i in 0..post.len() {
             assert!(matches!(
-                request(&post.as_bytes()[..i], host, path),
+                request(&post.as_bytes()[..i], host, path, false),
                 Ok(None)
             ));
         }
-        let Ok(Some(Request::Submit(f))) = request(post.as_bytes(), host, path) else {
+        let Ok(Some(Request::Submit(f))) = request(post.as_bytes(), host, path, false) else {
             panic!()
         };
         assert_eq!(f, body.as_bytes());
-        assert!(request(post.as_bytes(), host, "/expired").is_err());
-        assert!(request(post.as_bytes(), "some-other-host", path).is_err());
+        assert!(request(post.as_bytes(), host, "/expired", false).is_err());
+        assert!(request(post.as_bytes(), "some-other-host", path, false).is_err());
         let other_origin = post.replace(
             &format!("Origin: http://{host}"),
             "Origin: http://other-host",
         );
-        assert!(request(other_origin.as_bytes(), host, path).is_err());
+        assert!(request(other_origin.as_bytes(), host, path, false).is_err());
     }
 }

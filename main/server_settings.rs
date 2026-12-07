@@ -11,6 +11,11 @@ use core::{
     ptr,
 };
 
+mod phone;
+mod vault;
+pub(super) use phone::KeySetup;
+pub(super) use vault::load as api_key;
+
 const KEY: &CStr = c"server";
 const API_KEY: &CStr = c"openai_key";
 const MAX_KEY: usize = 512;
@@ -80,25 +85,18 @@ pub(super) fn load() -> Option<SocketAddrV4> {
     address(read(KEY, &mut [0; MAX_ADDRESS + 1])?.to_str().ok()?)
 }
 
-pub(super) fn api_key() -> Option<CString> {
-    read(API_KEY, &mut [0; MAX_KEY + 1]).filter(|s| valid_key(s))
-}
-
 fn valid_key(key: &CStr) -> bool {
     let bytes = key.to_bytes();
     !bytes.is_empty() && bytes.len() <= MAX_KEY && bytes.iter().all(u8::is_ascii_graphic)
 }
 
-fn store(key: &CStr, value: Option<&CStr>) -> bool {
+fn store_server(value: &CStr) -> bool {
     let mut handle = 0;
     unsafe {
         if nvs_open(NAMESPACE.as_ptr(), 1, &mut handle) != 0 {
             return false;
         }
-        let status = match value {
-            Some(value) => nvs_set_str(handle, key.as_ptr(), value.as_ptr()),
-            None => nvs_erase_key(handle, key.as_ptr()),
-        };
+        let status = nvs_set_str(handle, KEY.as_ptr(), value.as_ptr());
         let saved = status == 0 && nvs_commit(handle) == 0;
         nvs_close(handle);
         saved
@@ -128,7 +126,6 @@ struct Form {
     input: Widget,
     title: Widget,
     hint: Widget,
-    remove: Widget,
     editing_key: core::cell::Cell<bool>,
 }
 
@@ -136,7 +133,11 @@ impl Form {
     fn refresh_subtitles(&self) {
         let address = load().map_or_else(|| "Add Whisper server address".into(), |a| a.to_string());
         set(self.server_subtitle, &address);
-        set(self.key_subtitle, &key_preview(api_key().as_deref()));
+        match vault::prepare() {
+            vault::State::Ready => set(self.key_subtitle, &key_preview(api_key().as_deref())),
+            vault::State::Blank(_) => set(self.key_subtitle, "Enable encrypted key storage"),
+            vault::State::Error(reason) => set(self.key_subtitle, reason),
+        }
     }
 }
 
@@ -152,7 +153,11 @@ pub(super) unsafe fn button(parent: Widget, x: i32, y: i32, w: i32, title: &CStr
     }
 }
 
-pub(super) unsafe fn install(server_row: Row, key_row: Row, settings_screen: Widget) {
+pub(super) unsafe fn install(
+    server_row: Row,
+    key_row: Row,
+    settings_screen: Widget,
+) -> &'static KeySetup {
     unsafe {
         let screen = lv_obj_create(ptr::null_mut());
         lv_obj_remove_flag(screen, SCROLLABLE);
@@ -165,8 +170,7 @@ pub(super) unsafe fn install(server_row: Row, key_row: Row, settings_screen: Wid
         lv_obj_set_size(input, 440, 58);
         let hint = lv_label_create(screen);
         lv_obj_set_pos(hint, 20, 153);
-        lv_obj_set_width(hint, 202);
-        let remove = button(screen, 228, 151, 110, c"Remove");
+        lv_obj_set_width(hint, 295);
         let save = button(screen, 342, 151, 118, c"Save");
         let keyboard = lv_keyboard_create(screen);
         lv_obj_set_size(keyboard, 480, 246);
@@ -179,18 +183,18 @@ pub(super) unsafe fn install(server_row: Row, key_row: Row, settings_screen: Wid
             input,
             title,
             hint,
-            remove,
             editing_key: core::cell::Cell::new(false),
         });
         form.refresh_subtitles();
-        let form = Box::into_raw(form).cast();
+        let form = Box::into_raw(form);
+        let phone = phone::install(key_row.button, &*form);
+        let form = form.cast();
         lv_obj_add_event_cb(server_row.button, open_server, CLICKED, form);
-        lv_obj_add_event_cb(key_row.button, open_key, CLICKED, form);
-        lv_obj_add_event_cb(remove, remove_key, CLICKED, form);
         lv_obj_add_event_cb(back, close, CLICKED, form);
         lv_obj_add_event_cb(save, submit, CLICKED, form);
         lv_obj_add_event_cb(input, submit, 38, form); // LV_EVENT_READY
         lv_obj_add_event_cb(input, close, 39, form); // LV_EVENT_CANCEL
+        phone
     }
 }
 
@@ -204,9 +208,7 @@ unsafe extern "C" fn open_server(event: Widget) {
         lv_textarea_set_placeholder_text(form.input, c"192.168.1.25:8080".as_ptr());
         let saved = CString::new(load().map(|s| s.to_string()).unwrap_or_default()).unwrap();
         lv_textarea_set_text(form.input, saved.as_ptr());
-        lv_obj_set_width(form.hint, 295);
         lv_label_set_text(form.hint, c"Mac Wi-Fi IP and port (default 8080)".as_ptr());
-        crate::dashboard::dashboard_set_visible(form.remove, false);
         lv_screen_load(form.screen);
     }
 }
@@ -226,14 +228,12 @@ unsafe extern "C" fn open_key(event: Widget) {
             c"Enter your API key"
         };
         lv_textarea_set_placeholder_text(form.input, placeholder.as_ptr());
-        lv_obj_set_width(form.hint, if saved { 200 } else { 295 });
         let hint = if saved {
             c"Key saved on device"
         } else {
             c"Save to send transcripts to OpenAI."
         };
         lv_label_set_text(form.hint, hint.as_ptr());
-        crate::dashboard::dashboard_set_visible(form.remove, saved);
         lv_screen_load(form.screen);
     }
 }
@@ -243,18 +243,6 @@ unsafe extern "C" fn close(event: Widget) {
         let form = &*lv_event_get_user_data(event).cast::<Form>();
         lv_textarea_set_text(form.input, c"".as_ptr());
         lv_screen_load(form.settings_screen);
-    }
-}
-
-unsafe extern "C" fn remove_key(event: Widget) {
-    unsafe {
-        let form = &*lv_event_get_user_data(event).cast::<Form>();
-        if store(API_KEY, None) {
-            set(form.key_subtitle, &key_preview(None));
-            close(event);
-        } else {
-            lv_label_set_text(form.hint, c"Could not remove key.".as_ptr());
-        }
     }
 }
 
@@ -268,7 +256,7 @@ unsafe extern "C" fn submit(event: Widget) {
                 return;
             }
             (
-                store(API_KEY, Some(value)),
+                vault::save(value),
                 form.key_subtitle,
                 key_preview(Some(value)),
             )
@@ -281,7 +269,7 @@ unsafe extern "C" fn submit(event: Widget) {
                 return;
             };
             let address = server.to_string();
-            let saved = store(KEY, Some(&CString::new(address.as_str()).unwrap()));
+            let saved = store_server(&CString::new(address.as_str()).unwrap());
             (saved, form.server_subtitle, address)
         };
         if saved {
