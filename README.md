@@ -30,20 +30,42 @@ Swipe **left** at any point to open Heart rate. Swipe **right** to return to the
 
 Swipe **left once from Angle match** or **twice from the face or dashboard**.
 
-Mosaic scans for watches and chest straps advertising the [Bluetooth LE Heart Rate Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/HRS_v1.0/out/en/index-en.html). It works without Wi-Fi or a phone. ANT+ alone is unsupported.
+Mosaic connects directly to a watch or chest strap over Bluetooth Low Energy (BLE) and displays your heart rate in beats per minute (BPM). You don’t need a phone or Wi-Fi. The sensor must advertise the [Heart Rate Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/HRS_v1.0/out/en/index-en.html). ANT+ alone is unsupported.
 
-1. Start heart rate broadcasting on your watch or wake your chest strap.
-   - On a [Garmin Forerunner 955](https://www8.garmin.com/manuals/webhelp/GUID-9D99A9D4-467A-4F1A-A0EA-023184FEA3DD/EN-AU/GUID-D8D363C2-0690-48D4-95E2-A3557E7D53C2.html), hold **UP**, open **Health & Wellness → Wrist Heart Rate → Broadcast Heart Rate**, then press **START**.
-   - On a [Garmin fēnix 8](https://www8.garmin.com/manuals/webhelp/GUID-EECCAC99-90D6-4AB1-9A3A-EC433D3365E2/EN-US/GUID-C9AFFA77-2E39-4079-8E55-58280EF8FE00.html), hold the middle-left button, open **Watch Settings → Health & Wellness → Wrist Heart Rate → Broadcast Heart Rate**, then press the upper-right button.
-2. If you use a watch, check that it shows a live BPM number. On a 955 showing dashes, wear it snugly above your wrist bone and check **Health & Wellness → Wrist Heart Rate → Status → Auto**. See [Garmin's wrist heart rate settings](https://www8.garmin.com/manuals/webhelp/GUID-9D99A9D4-467A-4F1A-A0EA-023184FEA3DD/EN-GB/GUID-AB9A0CB2-FA4B-4AD0-894B-B4B6808642A7.html).
-3. Tap your sensor in the list. Tap **Scan again** if it does not appear. The four hexadecimal digits below each name distinguish nearby sensors with the same name.
-4. Mosaic displays the current beats per minute (BPM). If the sensor reports poor contact or no reading arrives for about five seconds, the number changes to **--**. Live readings resume automatically when the sensor sends a valid value.
+| 1. Scan for sensors | 2. Choose a sensor | 3. Read live BPM |
+| --- | --- | --- |
+| ![Mosaic looking for nearby heart rate sensors](docs/screenshots/heart-rate-scan.png) | ![Sensor picker listing a Garmin fēnix 8 and a Polar sensor](docs/screenshots/heart-rate-sensors.png) | ![Garmin fēnix 8 reporting 79 BPM after 42 seconds](docs/screenshots/heart-rate.png) |
 
-| Choose a sensor | Live heart rate |
+1. **Start broadcasting** on your watch or wake your chest strap. Mosaic starts scanning when you open Heart rate. If the sensor is missing, bring it closer and tap **Scan again**.
+2. **Tap your sensor.** If two names match, use the four hexadecimal digits below each name to tell them apart. Tap **Change** to cancel or switch sensors.
+3. **Check the reading.** The timer beside **Live heart rate** starts with the first reading and advances as measurements arrive. After a reconnect, it starts again at **00:00**.
+
+<details>
+<summary>Start broadcasting on a Garmin watch</summary>
+
+- [Forerunner 955](https://www8.garmin.com/manuals/webhelp/GUID-9D99A9D4-467A-4F1A-A0EA-023184FEA3DD/EN-AU/GUID-D8D363C2-0690-48D4-95E2-A3557E7D53C2.html) — Hold **UP**, open **Health & Wellness → Wrist Heart Rate → Broadcast Heart Rate**, then press **START**.
+- [fēnix 8](https://www8.garmin.com/manuals/webhelp/GUID-EECCAC99-90D6-4AB1-9A3A-EC433D3365E2/EN-US/GUID-C9AFFA77-2E39-4079-8E55-58280EF8FE00.html) — Hold the middle-left button, open **Watch Settings → Health & Wellness → Wrist Heart Rate → Broadcast Heart Rate**, then press the upper-right button.
+
+Check that the watch shows a live BPM. If a 955 shows dashes, wear it snugly above your wrist bone and check [**Health & Wellness → Wrist Heart Rate → Status → Auto**](https://www8.garmin.com/manuals/webhelp/GUID-9D99A9D4-467A-4F1A-A0EA-023184FEA3DD/EN-GB/GUID-AB9A0CB2-FA4B-4AD0-894B-B4B6808642A7.html).
+
+</details>
+
+<details>
+<summary>Why does Mosaic show dashes instead of BPM?</summary>
+
+| Check sensor contact | No recent reading |
 | --- | --- |
-| ![Picker showing a Garmin fēnix 8 and a Polar sensor](docs/screenshots/heart-rate-sensors.png) | ![Heart rate screen showing a sample reading of 79 BPM from a Garmin fēnix 8](docs/screenshots/heart-rate.png) |
+| ![The sensor reports poor contact and Mosaic shows dashes](docs/screenshots/heart-rate-contact.png) | ![Mosaic hides the last BPM after five seconds without a measurement](docs/screenshots/heart-rate-stale.png) |
+| Check the fit of the strap or watch. If you use a watch, confirm it shows a live BPM. | Mosaic has gone five seconds without a measurement. Keep the sensor nearby and broadcasting. |
 
-Tapping a sensor stops the picker scan and starts a connection directly to that Bluetooth address. The controller scans continuously for the selected sensor while connecting. Mosaic allows 30 seconds for setup, including up to two retries after delays of 500 ms and 1 second. Tap **Change** to cancel or switch sensors.
+The number returns automatically when the sensor sends a valid BPM. If you see **Waiting for heart rate**, Mosaic is still waiting for a measurement or the sensor has sent zero.
+
+</details>
+
+<details>
+<summary>BLE connection timing, retries and error messages</summary>
+
+The [BLE receiver](main/heart_rate/) stops the picker scan when you tap a sensor. The controller scans continuously for that Bluetooth address while connecting. Mosaic allows 30 seconds for setup, including up to two retries after delays of 500 ms and 1 second.
 
 If Bluetooth times out after a live reading, Mosaic clears the BPM and automatically reconnects to the same sensor. Keep the watch broadcasting. For **Forerunner** watches, recovery starts with the original 12.5–25 ms interval range, zero peripheral latency and automatic channel selection. For other sensors, Mosaic first reuses the interval, latency and channel selection that delivered a BPM, then falls back to a range of intervals if needed. Each live timeout gets up to two reconnect attempts within a fresh 30-second window. Tapping **Change** or leaving Heart rate cancels recovery.
 
@@ -59,7 +81,7 @@ Mosaic uses ESP-IDF's NimBLE host to connect directly to the sensor. A connected
 | 5 s since the last measurement | Mosaic hides the stale BPM and keeps listening on the same connection. |
 | 6 s requested Bluetooth supervision timeout | The controller reports a lost connection if it receives no valid link packets for the negotiated interval. This timer applies even when the sensor has no new BPM to send. |
 
-Live streaming has no duration limit. The timer beside **Live heart rate** starts at the first BPM on each connection. It advances only when fresh readings arrive, even if the value stays the same. After a reconnect, the timer restarts at **00:00** with the first new BPM.
+Live streaming has no duration limit. The timer advances even when consecutive measurements have the same BPM.
 
 **Sensor requested 4000 ms • Active 6000 ms** means the watch asked for four seconds and the current link is using six. **Last drop #1** refers to the previous connection. It shows the drop count, error, time from connection to disconnect, and previous link timeout when available. After a reconnect, the line below shows the last timing event on the dropped link and how many seconds after connection it occurred. A Wi-Fi test message takes priority on that line. Choosing a sensor or starting a new scan clears this history.
 
@@ -79,6 +101,8 @@ If setup fails, the screen lists the step reached on each attempt.
 | **30 s limit** | Mosaic reached its overall setup deadline. A **BLE 0x00D** entry means the Bluetooth stack itself reported a timeout. |
 
 On a link failure, the screen shows the Bluetooth controller's clock source and the last broadcast signal strength, if available. **Main XTAL** means the controller selected the board's main crystal.
+
+</details>
 
 If Mosaic is connected to Wi-Fi, tap **Retry with Wi-Fi off** after a link failure to check whether sharing the radio affects the connection. This stops the Wi-Fi driver for the test. Mosaic restarts Wi-Fi and requests reconnection when you leave, change sensors, or the test fails. Saved Wi-Fi settings stay intact.
 
