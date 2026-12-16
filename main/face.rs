@@ -1,7 +1,6 @@
 use crate::{
     ai_button,
     angle_screen::AngleScreen,
-    breathing_screen::BreathingScreen,
     calendar::{Event, ReminderChange, Reminders, clock_time},
     camera_screen::CameraScreen,
     dashboard::{Widget, dashboard_round_rect, dashboard_stroke, dashboard_style_home},
@@ -132,7 +131,6 @@ pub(crate) struct Face {
     screen: Widget,
     camera: &'static CameraScreen,
     angle: &'static AngleScreen,
-    breathing: &'static BreathingScreen,
     dashboard: Widget,
     pages: Widget,
     frame: Cell<usize>,
@@ -194,12 +192,10 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
 
         let retry_button = server_settings::button(screen, 145, 409, 190, c"Retry answer");
         crate::dashboard::dashboard_set_visible(retry_button, false);
-        let breathing = BreathingScreen::new(screen);
         let face = Box::into_raw(Box::new(Face {
             screen,
             camera: CameraScreen::new(screen),
-            angle: AngleScreen::new(screen, breathing),
-            breathing,
+            angle: AngleScreen::new(screen),
             dashboard,
             pages,
             frame: Cell::new(0),
@@ -285,15 +281,12 @@ extern "C" fn read_motion(arg: Widget) {
                 let face = &*arg.cast::<Face>();
                 let active = lv_screen_active();
                 let ambient = active == face.screen && face.return_screen.get().is_none();
-                let breathing = active == face.breathing.screen;
                 let angle = active == face.angle.screen;
                 let now = lv_tick_get();
-                if breathing && sampling {
-                    face.breathing.sample(now, sample);
-                } else if angle && sampling {
+                if angle && sampling {
                     face.angle.sample(now, sample);
                 }
-                sampling = ambient || breathing || angle;
+                sampling = ambient || angle;
                 let pose = if let Some(sample) = sample.filter(|_| ambient) {
                     tracker.update(now, sample)
                 } else {
@@ -325,7 +318,6 @@ extern "C" fn read_motion(arg: Widget) {
 
 impl Face {
     fn motion_unavailable(&self) {
-        self.breathing.unavailable();
         self.angle.sample(0, None);
     }
 

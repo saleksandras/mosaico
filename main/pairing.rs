@@ -6,7 +6,7 @@ use core::{
     ffi::{c_char, c_int, c_void},
     net::Ipv4Addr,
     ptr,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
 };
 use zeroize::Zeroizing;
 
@@ -96,21 +96,8 @@ impl Socket {
         ))
     }
     fn reply(&self, status: &str, kind: &str, body: &str) {
-        self.send_body(status, kind, "", body);
-    }
-    fn send_body(&self, status: &str, kind: &str, extra_headers: &str, body: &str) {
-        self.send_document(status, kind, extra_headers, body, "frame-ancestors 'none'");
-    }
-    fn send_document(
-        &self,
-        status: &str,
-        kind: &str,
-        extra_headers: &str,
-        body: &str,
-        frames: &str,
-    ) {
         let header = format!(
-            "HTTP/1.1 {status}\r\n{extra_headers}Content-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; {frames}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
             body.len()
         );
         let deadline = seconds() + 6;
@@ -149,32 +136,17 @@ impl Socket {
 }
 pub(crate) struct Session {
     pub url: String,
-    opened: AtomicU32,
+    expires: i64,
     pub closed: AtomicBool,
 }
 impl Session {
     pub fn active(&self) -> bool {
-        let opened = self.opened.load(Ordering::Acquire);
-        (seconds() as u32).wrapping_sub(opened) < 300 && !self.closed.load(Ordering::Acquire)
-    }
-    pub fn renew(&self) {
-        self.opened.store(seconds() as u32, Ordering::Release);
+        seconds() < self.expires && !self.closed.load(Ordering::Acquire)
     }
 }
 pub(crate) enum Submission {
-    Csv {
-        filename: &'static str,
-        data: String,
-    },
     Preview(String),
-    Readings(String),
-    Redirect(&'static str),
     Saved,
-}
-
-enum Page {
-    Cached(String),
-    Live,
 }
 
 type CertificateReady = Box<dyn FnOnce(&Session, Option<[u8; 32]>)>;
@@ -184,7 +156,7 @@ struct Server<F> {
     host: String,
     path: String,
     session: Arc<Session>,
-    page: Page,
+    page: String,
     success: &'static str,
     certificate_ready: Option<CertificateReady>,
     submit: F,
@@ -193,7 +165,7 @@ pub(crate) fn start<F>(page: String, success: &'static str, submit: F) -> Option
 where
     F: Fn(&[u8], &Session) -> Result<Submission, &'static str> + 'static,
 {
-    cached(page, success, None, submit)
+    serve_page(page, success, None, submit)
 }
 
 pub(crate) fn start_https(
@@ -202,38 +174,17 @@ pub(crate) fn start_https(
     ready: impl FnOnce(&Session, Option<[u8; 32]>) + 'static,
     submit: impl Fn(&[u8], &Session) -> Result<Submission, &'static str> + 'static,
 ) -> Option<Arc<Session>> {
-    cached(page, success, Some(Box::new(ready)), submit)
-}
-
-fn cached(
-    page: String,
-    success: &'static str,
-    ready: Option<CertificateReady>,
-    submit: impl Fn(&[u8], &Session) -> Result<Submission, &'static str> + 'static,
-) -> Option<Arc<Session>> {
-    serve_page(Page::Cached(page), success, ready, move |req, session| {
-        let Request::Submit(data) = req else {
-            return Err("Use the form on Mosaic.");
-        };
-        submit(data, session)
-    })
-}
-
-pub(crate) fn start_live<F>(handle: F) -> Option<Arc<Session>>
-where
-    F: Fn(Request, &Session) -> Result<Submission, &'static str> + 'static,
-{
-    serve_page(Page::Live, "", None, handle)
+    serve_page(page, success, Some(Box::new(ready)), submit)
 }
 
 fn serve_page<F>(
-    page: Page,
+    page: String,
     success: &'static str,
     certificate_ready: Option<CertificateReady>,
     submit: F,
 ) -> Option<Arc<Session>>
 where
-    F: Fn(Request, &Session) -> Result<Submission, &'static str> + 'static,
+    F: Fn(&[u8], &Session) -> Result<Submission, &'static str> + 'static,
 {
     let (listener, host) = Socket::bind()?;
     let scheme = if certificate_ready.is_some() {
@@ -252,7 +203,7 @@ where
     };
     let session = Arc::new(Session {
         url: format!("{scheme}://{host}{path}"),
-        opened: AtomicU32::new(seconds() as u32),
+        expires: seconds() + 300,
         closed: AtomicBool::new(false),
     });
     let server = Server {
@@ -289,9 +240,8 @@ pub(crate) fn decode(s: &str) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
-pub(crate) enum Request<'a> {
+enum Request<'a> {
     Page,
-    Readings,
     Submit(&'a [u8]),
 }
 fn request<'a>(
@@ -324,14 +274,7 @@ fn request<'a>(
             .find(|h| h.name.eq_ignore_ascii_case(name))
             .map(|h| h.value)
     };
-    if header("Host") != Some(host.as_bytes()) {
-        return Err("Open the current address shown on Mosaic.");
-    }
-    if req.method == Some("GET") && req.path.and_then(|p| p.strip_suffix("?readings")) == Some(path)
-    {
-        return Ok(Some(Request::Readings));
-    }
-    if req.path != Some(path) {
+    if header("Host") != Some(host.as_bytes()) || req.path != Some(path) {
         return Err("Open the current address shown on Mosaic.");
     }
     match req.method {
@@ -361,7 +304,7 @@ fn request<'a>(
         _ => Err("Use the form on Mosaic."),
     }
 }
-impl<F: Fn(Request, &Session) -> Result<Submission, &'static str>> Server<F> {
+impl<F: Fn(&[u8], &Session) -> Result<Submission, &'static str>> Server<F> {
     fn active(&self) -> bool {
         self.session.active()
     }
@@ -386,64 +329,31 @@ impl<F: Fn(Request, &Session) -> Result<Submission, &'static str>> Server<F> {
                 break;
             }
             used += n as usize;
-            let req = match request(&buf[..used], &self.host, &self.path, socket.1.is_some()) {
+            let body = match request(&buf[..used], &self.host, &self.path, socket.1.is_some()) {
                 Ok(None) => continue,
                 Ok(Some(Request::Page)) => {
-                    if let Page::Cached(page) = &self.page {
-                        socket.form("200 OK", page, None);
-                        break;
-                    }
-                    Request::Page
-                }
-                Ok(Some(Request::Readings)) if matches!(self.page, Page::Cached(_)) => {
-                    socket.reply("404 Not Found", "text/plain", "Page unavailable.");
+                    socket.form("200 OK", &self.page, None);
                     break;
                 }
-                Ok(Some(req)) => req,
+                Ok(Some(Request::Submit(body))) => body,
                 Err(message) => {
                     socket.reply("400 Bad Request", "text/plain", message);
                     break;
                 }
             };
-            match (self.submit)(req, &self.session) {
-                Ok(Submission::Readings(html)) => {
-                    socket.send_document("200 OK", "text/html", "", &html, "frame-ancestors 'self'")
+            match (self.submit)(body, &self.session) {
+                Ok(Submission::Preview(page)) => {
+                    self.page = page;
+                    socket.form("200 OK", &self.page, None);
                 }
-                Ok(Submission::Preview(html)) => match &mut self.page {
-                    Page::Live => socket.send_document(
-                        "200 OK",
-                        "text/html",
-                        "",
-                        &html,
-                        "frame-src 'self'; frame-ancestors 'none'",
-                    ),
-                    Page::Cached(page) => {
-                        *page = html;
-                        socket.form("200 OK", page, None);
-                    }
-                },
-                Ok(Submission::Redirect(fragment)) => socket.send_body(
-                    "303 See Other",
-                    "text/plain",
-                    &format!("Location: {}{fragment}\r\n", self.path),
-                    "",
-                ),
-                Ok(Submission::Csv { filename, data }) => socket.send_body(
-                    "200 OK",
-                    "text/csv",
-                    &format!("Content-Disposition: attachment; filename={filename}\r\n"),
-                    &data,
-                ),
                 Ok(Submission::Saved) => {
                     self.session.closed.store(true, Ordering::Release);
                     socket.reply("200 OK", "text/plain", self.success);
                 }
-                Err(message) => match &self.page {
-                    Page::Cached(page) if self.active() => {
-                        socket.form("422 Unprocessable Content", page, Some(message))
-                    }
-                    _ => socket.reply("422 Unprocessable Content", "text/plain", message),
-                },
+                Err(message) if self.active() => {
+                    socket.form("422 Unprocessable Content", &self.page, Some(message))
+                }
+                Err(message) => socket.reply("422 Unprocessable Content", "text/plain", message),
             }
             break;
         }
@@ -486,9 +396,7 @@ impl<F: Fn(Request, &Session) -> Result<Submission, &'static str>> Server<F> {
         }
     }
 }
-extern "C" fn serve<F: Fn(Request, &Session) -> Result<Submission, &'static str>>(
-    arg: *mut c_void,
-) {
+extern "C" fn serve<F: Fn(&[u8], &Session) -> Result<Submission, &'static str>>(arg: *mut c_void) {
     let mut server = unsafe { Box::from_raw(arg.cast::<Server<F>>()) };
     server.run();
     drop(server);
@@ -558,17 +466,11 @@ mod tests {
     }
 
     #[test]
-    fn readings_use_only_the_active_pairing_address_and_get_method() {
+    fn setup_forms_reject_unexpected_query_strings() {
         let host = "192.168.1.42:50000";
         let path = "/0123456789abcdef";
-        let get = format!("GET {path}?readings HTTP/1.1\r\nHost: {host}\r\n\r\n");
-        assert!(matches!(
-            request(get.as_bytes(), host, path, false),
-            Ok(Some(Request::Readings))
-        ));
-        assert!(request(get.as_bytes(), host, "/expired", false).is_err());
-        assert!(request(get.as_bytes(), "other-host", path, false).is_err());
-        assert!(request(get.replace("GET", "POST").as_bytes(), host, path, false).is_err());
+        let get = format!("GET {path}?other HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        assert!(request(get.as_bytes(), host, path, false).is_err());
     }
 
     #[test]

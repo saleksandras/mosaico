@@ -1,10 +1,10 @@
 use crate::{
     angle_game::{AngleGame, Reading, TARGETS},
-    breathing_screen::BreathingScreen,
     dashboard::{
         Widget, dashboard_group, dashboard_label, dashboard_round_rect, dashboard_set_visible,
         dashboard_stroke, dashboard_style_home,
     },
+    heart_rate::HeartRateScreen,
     lvgl::*,
 };
 use alloc::boxed::Box;
@@ -47,7 +47,7 @@ unsafe extern "C" {
 pub(super) struct AngleScreen {
     pub screen: Widget,
     face: Widget,
-    breathing: &'static BreathingScreen,
+    heart_rate: &'static HeartRateScreen,
     origin: Cell<Widget>,
     horizon: Widget,
     drawing: Widget,
@@ -61,7 +61,7 @@ pub(super) struct AngleScreen {
 }
 
 impl AngleScreen {
-    pub unsafe fn new(face: Widget, breathing: &'static BreathingScreen) -> &'static Self {
+    pub unsafe fn new(face: Widget) -> &'static Self {
         unsafe {
             let screen = screen();
             dashboard_style_home(screen, PAPER, INK);
@@ -89,12 +89,12 @@ impl AngleScreen {
             let nav = centered(439, 14, MUTED);
             lv_label_set_text(
                 nav,
-                c"Swipe right to return  /  Left for Breathing".as_ptr(),
+                c"Swipe right to return  /  Left for Heart rate".as_ptr(),
             );
             let view = Box::leak(Box::new(Self {
                 screen,
                 face,
-                breathing,
+                heart_rate: HeartRateScreen::new(face, screen),
                 origin: Cell::new(face),
                 horizon,
                 drawing,
@@ -211,7 +211,7 @@ unsafe extern "C" fn navigate(event: Widget) {
     unsafe {
         let view = &*lv_event_get_user_data(event).cast::<AngleScreen>();
         if take_swipe(LEFT) {
-            view.breathing.open();
+            lv_screen_load(view.heart_rate.screen);
         } else if let Some(target) = back_swipe_target(RIGHT, view.origin.get(), view.face) {
             lv_display_trigger_activity(ptr::null_mut());
             lv_screen_load(target);

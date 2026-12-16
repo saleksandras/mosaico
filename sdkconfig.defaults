@@ -1,5 +1,34 @@
 CONFIG_IDF_TARGET="esp32s31"
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+# Heart rate receiver: one BLE central connection, active scanning and GATT client.
+CONFIG_BT_ENABLED=y
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+CONFIG_BT_NIMBLE_ENABLED=y
+# Use legacy BLE scanning and connections.
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_GATT_CLIENT=y
+# Allow the S31 channel-selection compatibility command on the last retry.
+CONFIG_BT_NIMBLE_VS_SUPPORT=y
+# Reply to peer-initiated ATT requests (including MTU exchange). ESP-IDF
+# requires the peripheral role for GATT server support.
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_GATT_SERVER=y
+CONFIG_BT_NIMBLE_GAP_SERVICE=y
+CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="Mosaic"
+CONFIG_BT_NIMBLE_SVC_GAP_NAME_WRITE=n
+# The picker announces only the receiver name, without accepting connections.
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# Mosaic owns retries so a failed link cannot silently reconnect while its
+# GATT callbacks are being retired. Keep BLE work off the Wi-Fi task's core.
+CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT=n
+CONFIG_BT_NIMBLE_PINNED_TO_CORE_1=y
+CONFIG_BT_CTRL_PINNED_TO_CORE_CHOICE_1=y
+# Controller sleep exposes the main crystal as the BLE low-power clock.
+CONFIG_BT_CTRL_SLEEP_ENABLE=y
+CONFIG_BT_CTRL_LP_CLK_SRC_MAIN_XTAL=y
 # The main task constructs the LVGL screens and loads saved settings at boot.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y

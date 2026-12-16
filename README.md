@@ -4,7 +4,7 @@ Mosaic is a touchscreen companion for the ESP-Mosaico. The screenshots show the 
 
 ## Face and motion
 
-Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. **Double-tap** the same spot on the face to give it a coffee. It raises a steaming mug, closes its eyes for a sip, and smiles as it lowers the cup. **Tap once** to open the dashboard. Swipe **down** from the dashboard, Angle match, Breathing, or camera preview to return directly to the face. The face also returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
+Mosaic starts with a winking face that smiles, blinks, looks to one side, and occasionally looks surprised. **Double-tap** the same spot on the face to give it a coffee. It raises a steaming mug, closes its eyes for a sip, and smiles as it lowers the cup. **Tap once** to open the dashboard. Swipe **down** from the dashboard, Angle match, Heart rate, or camera preview to return directly to the face. The face also returns after 30 seconds without touch on the dashboard. Settings and Wi-Fi setup stay open until you leave them.
 
 | On startup | Double-tap for coffee | Shake for dizzy eyes |
 | --- | --- | --- |
@@ -24,28 +24,81 @@ Line up the blue horizon with the two dots. It turns orange when you reach the t
 
 ![Angle match showing a live tilt of 15° and two dots marking the 40° target](docs/screenshots/angle-match.png)
 
-Swipe **left** at any point to open Breathing. Swipe **right** to return to the face or dashboard where you started.
+Swipe **left** at any point to open Heart rate. Swipe **right** to return to the face or dashboard where you started.
 
-## Breathing
+## Heart rate
 
-Swipe **left twice** from the face or weather dashboard to open **Breathing**. While seated, secure Mosaic against your lower ribs with the screen facing outward. A comfortable elastic strap keeps your hands free. Tap the screen and let the board settle quietly. Start with an inhale when Mosaic says **“Inhaling.”** Follow the spoken **“Inhaling”** and **“Exhaling”** cues for **three comfortable breaths**. The face shows the timing and the screen counts the breaths. A short tone signals that calibration is complete.
+Swipe **left once from Angle match** or **twice from the face or dashboard**.
 
-Breathe at your own pace after the tone. Mosaic learns the direction your chest tilts across all three accelerometer axes. The **Motion** value rises as you inhale and falls as you exhale. The face expands and relaxes with the measured movement. The turn threshold depends on the noise during settling and the typical size of your calibration breaths. The speaker announces each detected change of phase. When movement levels off, the screen shows **No clear movement** and the speaker falls silent.
+Mosaic scans for watches and chest straps advertising the [Bluetooth LE Heart Rate Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/HRS_v1.0/out/en/index-en.html). It works without Wi-Fi or a phone. ANT+ alone is unsupported.
 
-| Inhaling | Exhaling |
+1. Start heart rate broadcasting on your watch or wake your chest strap.
+   - On a [Garmin Forerunner 955](https://www8.garmin.com/manuals/webhelp/GUID-9D99A9D4-467A-4F1A-A0EA-023184FEA3DD/EN-AU/GUID-D8D363C2-0690-48D4-95E2-A3557E7D53C2.html), hold **UP**, open **Health & Wellness → Wrist Heart Rate → Broadcast Heart Rate**, then press **START**.
+   - On a [Garmin fēnix 8](https://www8.garmin.com/manuals/webhelp/GUID-EECCAC99-90D6-4AB1-9A3A-EC433D3365E2/EN-US/GUID-C9AFFA77-2E39-4079-8E55-58280EF8FE00.html), hold the middle-left button, open **Watch Settings → Health & Wellness → Wrist Heart Rate → Broadcast Heart Rate**, then press the upper-right button.
+2. If you use a watch, check that it shows a live BPM number. On a 955 showing dashes, wear it snugly above your wrist bone and check **Health & Wellness → Wrist Heart Rate → Status → Auto**. See [Garmin's wrist heart rate settings](https://www8.garmin.com/manuals/webhelp/GUID-9D99A9D4-467A-4F1A-A0EA-023184FEA3DD/EN-GB/GUID-AB9A0CB2-FA4B-4AD0-894B-B4B6808642A7.html).
+3. Tap your sensor in the list. Tap **Scan again** if it does not appear. The four hexadecimal digits below each name distinguish nearby sensors with the same name.
+4. Mosaic displays the current beats per minute (BPM). If the sensor reports poor contact or no reading arrives for about five seconds, the number changes to **--**. Live readings resume automatically when the sensor sends a valid value.
+
+| Choose a sensor | Live heart rate |
 | --- | --- |
-| ![Breathing face expanded with a motion reading of 14 mg](docs/screenshots/inhale.png) | ![Breathing face relaxed with a motion reading of 2 mg](docs/screenshots/exhale.png) |
+| ![Picker showing a Garmin fēnix 8 and a Polar sensor](docs/screenshots/heart-rate-sensors.png) | ![Heart rate screen showing a sample reading of 79 BPM from a Garmin fēnix 8](docs/screenshots/heart-rate.png) |
 
-If calibration stops, Mosaic tells you whether it saw too little movement, an unclear exhale, or a change of direction. Tap to recalibrate after shifting in your chair or moving the board. Breathing and its audio cues work offline. Swipe **right** to return to Angle match or **down** to return to the face.
+Tapping a sensor stops the picker scan and starts a connection directly to that Bluetooth address. The controller scans continuously for the selected sensor while connecting. Mosaic allows 30 seconds for setup, including up to two retries after delays of 500 ms and 1 second. Tap **Change** to cancel or switch sensors.
 
-### Check detection against your own breaths
+If Bluetooth times out after a live reading, Mosaic clears the BPM and automatically reconnects to the same sensor. Keep the watch broadcasting. For **Forerunner** watches, recovery starts with the original 12.5–25 ms interval range, zero peripheral latency and automatic channel selection. For other sensors, Mosaic first reuses the interval, latency and channel selection that delivered a BPM, then falls back to a range of intervals if needed. Each live timeout gets up to two reconnect attempts within a fresh 30-second window. Tapping **Change** or leaving Heart rate cancels recovery.
 
-1. Tap **Record with laptop** and scan the QR code with a phone on the same Wi-Fi as Mosaic. Open the page on the phone or share the link to your laptop on the same network. Secure Mosaic against your lower ribs and choose **Start calibration** on the webpage. The QR code closes and Mosaic guides you through three breaths. If you already started on the board, the page opens at your current step.
-2. Follow the cues on the page or listen to Mosaic. After calibration, **Inhale**, **Exhale**, and **Pause** appear together. Tap what you feel as it starts. The page confirms each saved mark. On a laptop, choose **Use Enter to alternate breaths** to mark each turn with the Enter key. The **Live readings** panel updates once per second with raw X/Y/Z acceleration in g, an eight-second chart of axis changes while recording, and the signed **Motion** value in mg once calibrated. Use **Restart calibration** to retry while keeping the samples already recorded.
-3. Choose **Finish session** to see matched turns, missed turns, extra announcements, and mean timing difference. **Download CSV** saves the timestamped raw X/Y/Z readings in g, detected phases, and reference marks. Recording stops after two minutes including calibration. Download before leaving Breathing or before the five-minute pairing link expires.
-4. To discard a recording, choose **Start over → Clear recording**. Samples, marks, results, and calibration are cleared together. The same link stays open for another five minutes. Choose **Start calibration** when you are ready for a fresh recording.
+Mosaic uses ESP-IDF's NimBLE host to connect directly to the sensor. A connected watch can read **Mosaic** through the standard GAP Device Name characteristic (`0x2A00`). The watch decides whether to display it. Mosaic also broadcasts its name to nearby Bluetooth scanners for up to 30 seconds each time you open the picker or tap **Scan again**. Selecting a sensor or leaving the screen stops the broadcast. It contains no heart rate data and accepts no incoming connections.
 
-The comparison starts at your first mark. Each mark can match one announcement from 350 ms before the mark to two seconds after it, within the marked phase. Positive delay means Mosaic detected the turn after your mark. The board timestamps marks when they arrive over Wi-Fi, so the timing includes your reaction and network delay.
+**Connection timing**
+
+| Timer | What happens when it expires |
+| --- | --- |
+| 10 s per connection attempt | NimBLE stops trying to open that link. |
+| 5 s without progress during service discovery or subscription | Mosaic reports the stalled step and retries if time remains. |
+| 30 s overall setup | The selected sensor must send its first valid measurement packet within this window, including retries. Zero and no-contact packets count. |
+| 5 s since the last measurement | Mosaic hides the stale BPM and keeps listening on the same connection. |
+| 6 s requested Bluetooth supervision timeout | The controller reports a lost connection if it receives no valid link packets for the negotiated interval. This timer applies even when the sensor has no new BPM to send. |
+
+Live streaming has no duration limit. The timer beside **Live heart rate** starts at the first BPM on each connection. It advances only when fresh readings arrive, even if the value stays the same. After a reconnect, the timer restarts at **00:00** with the first new BPM.
+
+**Sensor requested 4000 ms • Active 6000 ms** means the watch asked for four seconds and the current link is using six. **Last drop #1** refers to the previous connection. It shows the drop count, error, time from connection to disconnect, and previous link timeout when available. After a reconnect, the line below shows the last timing event on the dropped link and how many seconds after connection it occurred. A Wi-Fi test message takes priority on that line. Choosing a sensor or starting a new scan clears this history.
+
+For a **Forerunner**, Mosaic declines the whole timing update if the watch requests less than six seconds of supervision on the initial link or first reconnect after a Bluetooth timeout (`0x208`). This keeps the current interval and latency. If setup fails on an open link, the next attempt allows the watch's settings. Other sensors can negotiate interval and latency normally. Mosaic requests a six-second minimum for them only on the first reconnect after a shorter supervision timeout. The serial log records the controller's actual interval, latency and timeout, along with any parameter update failures.
+
+Mosaic initially requests a 12.5–25 ms connection interval. After one `0x23E` establishment failure, it tries 30–50 ms. After two such failures it tries Channel Selection Algorithm #1 (**CSA 1**) with the original interval range. Mosaic checks Bluetooth events every 20 ms during setup and every 100 ms while streaming.
+
+If setup fails, the screen lists the step reached on each attempt.
+
+| Message | What happened |
+| --- | --- |
+| **No link • 0x23E** | The Bluetooth controller reported a failed connection attempt. The time in milliseconds runs from the start of the connection request to the failure callback. |
+| **Early drop • 0x23E** | The Bluetooth host reported a disconnect before it told Mosaic the connection was ready. |
+| **Service discovery • Stalled 5 s** | The link opened but discovery stopped progressing. When time and retries remain, Mosaic reconnects and checks the service list for Heart Rate. |
+| **First reading** | The sensor acknowledged the request to enable heart rate notifications. Mosaic was still waiting for a measurement. |
+| **Streaming • BLE 0x208** | The Bluetooth link timed out after live readings had started. Mosaic will look for the selected sensor again. If the sensor has stopped broadcasting, restart the broadcast. |
+| **30 s limit** | Mosaic reached its overall setup deadline. A **BLE 0x00D** entry means the Bluetooth stack itself reported a timeout. |
+
+On a link failure, the screen shows the Bluetooth controller's clock source and the last broadcast signal strength, if available. **Main XTAL** means the controller selected the board's main crystal.
+
+If Mosaic is connected to Wi-Fi, tap **Retry with Wi-Fi off** after a link failure to check whether sharing the radio affects the connection. This stops the Wi-Fi driver for the test. Mosaic restarts Wi-Fi and requests reconnection when you leave, change sensors, or the test fails. Saved Wi-Fi settings stay intact.
+
+Swipe **right** to return to Angle match or **down** for the face. Leaving Heart rate ends the connection and cancels any retries. Mosaic does not save heart rate readings.
+
+### Check the receiver with a Mac
+
+Use the [test sensor](tools/ble-test-sensor) to try a second BLE source without flashing Mosaic or buying a strap. Stop the watch broadcast to avoid mixing up sensors. From the Mosaic project directory on a Mac with Bluetooth enabled, run
+
+```sh
+cargo run --locked --manifest-path tools/ble-test-sensor/Cargo.toml
+```
+
+Allow Bluetooth access if macOS asks. Once the terminal says **Advertising HR Test**, tap **Scan again** on Mosaic. Select **HR Test** or the new sensor that appears. The advertised name can vary on macOS. Nearby receivers can subscribe to the synthetic readings. Press **Ctrl-C** to stop early, or let the test end automatically after three minutes.
+
+**A receiver subscribed** in Terminal confirms that a receiver enabled notifications. **Queued** means macOS accepted a reading for transmission. Check the Mosaic display to confirm delivery.
+
+- **72 and 96 BPM alternate every five seconds** — Mosaic connected, found the Heart Rate service, and received notifications from the Mac. Compare this with the watch on the same firmware and Wi-Fi setting.
+- **Early drop on both devices** — the failure occurs before service discovery with two different broadcasters. Record the error code, attempt times, clock source, and Wi-Fi state.
+- **No test sensor appears** — check that advertising started and the Mac has Bluetooth permission. No connection attempt has been tested yet.
 
 ## Camera and gallery
 
@@ -158,6 +211,10 @@ idf.py build
 ```
 
 For subsequent builds in the same shell, run `idf.py build`.
+
+Heart rate uses NimBLE. [sdkconfig.defaults](sdkconfig.defaults) enables the central, observer and broadcaster roles and the read-only GAP name. The GATT server answers the watch's name requests while Mosaic receives measurements as a GATT client. Bluetooth runs on core 1. Mosaic handles reconnection.
+
+If you have an older local `sdkconfig` with a different Bluetooth host, use `idf.py menuconfig` to select NimBLE and apply the Bluetooth settings from [sdkconfig.defaults](sdkconfig.defaults). Run `idf.py build` in the project root. On a board already using the 4 MiB Mosaic partition layout, run `idf.py app-flash` to update just the application.
 
 The camera uses GPIO33, which the USB Serial/JTAG console also uses. New builds use UART for logs. If you are upgrading an existing `sdkconfig` with USB Serial/JTAG enabled, use `idf.py menuconfig` to select UART as the primary console, set the secondary console to None, and disable USB Serial/JTAG. USB bootloader flashing remains available.
 

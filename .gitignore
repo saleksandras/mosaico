@@ -9,3 +9,6 @@
 
 # Local ESP-IDF installer paths
 /eim_config.toml
+
+# Standalone Rust tools
+/tools/ble-test-sensor/target/

@@ -1,0 +1,11 @@
+[package]
+name = "mosaic-ble-test-sensor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSObject", "NSRunLoop", "NSString",
+] }
