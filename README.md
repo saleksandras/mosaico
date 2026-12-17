@@ -138,17 +138,24 @@ Tap **Gallery** on the camera screen to see the newest photo, even with the came
 
 ## Voice transcription and OpenAI answers
 
-First, [set up Whisper on your Mac](WHISPER_SERVER.md) and enter its address in **Settings → Transcription server**. You can dictate without an OpenAI key.
+Choose **Settings → AI replies**. Mosaic remembers your choice after restart. From the face or weather dashboard, **hold AI** to speak for up to 15 seconds and release for a reply.
 
-From the face or weather dashboard, **hold AI** and speak. The bars move with your voice. Release the button to send the recording to Whisper on your Mac. A quick tap shows the listening face without sending audio.
+| Text only (default) | Realtime voice |
+| --- | --- |
+| [Whisper on your Mac](WHISPER_SERVER.md) transcribes the recording. With an OpenAI key, Mosaic sends the transcript for a written answer. Without a key, you see the transcript. | Mosaic streams microphone audio directly to OpenAI and plays the AI-generated reply with captions. Requires Wi-Fi and an OpenAI API key. Works without a Mac. |
+| ![Settings showing AI replies set to Text only](docs/screenshots/settings.png) | ![AI replies with Realtime voice selected](docs/screenshots/ai-replies.png) |
+
+In **Realtime voice**, hold AI during playback to interrupt and ask another question. Tap to stop or dismiss. Each press starts a new conversation. Audio already sent to OpenAI cannot be recalled.
+
+In **Text only**, enter the Mac’s address in **Settings → Transcription server**. Mosaic sends the recording to Whisper when you release AI.
 
 | Hold AI to speak | Transcript from Whisper | Optional OpenAI reply |
 | --- | --- | --- |
 | ![Listening face with five bars showing the microphone level](docs/screenshots/listening.png) | ![Mosaic shows the transcript “Could you give me some advice?”](docs/screenshots/transcript.png) | ![Four lines of an answer beneath the smiling face, beginning “What's going on? Tell me a little about the situation”](docs/screenshots/openai-answer.png) |
 
-With a key saved, Mosaic sends the transcript directly to OpenAI over HTTPS using your API credits. The reply replaces the transcript as it streams in. **Swipe the text** to read more, **tap** to dismiss, or use **Retry answer** to resend the same question without recording again.
+The written answer replaces the transcript as it streams in. **Swipe the text** to read more, **tap** to dismiss, or use **Retry answer** to resend the same question without recording again.
 
-To enable answers, open **Settings → OpenAI API key** and follow the [illustrated setup guide](WHISPER_SERVER.md#5-enable-openai-answers-on-mosaic). First-time setup permanently dedicates one eFuse slot to encryption if you confirm. Before pasting a key on your phone, compare the certificate fingerprint with the one on Mosaic. If you can’t verify it, choose **Type on device**. **Remove key** returns Mosaic to transcription only.
+To enable answers, open **Settings → OpenAI API key** and follow the [illustrated setup guide](WHISPER_SERVER.md#5-enable-openai-answers-on-mosaic). First-time setup permanently dedicates one eFuse slot to encryption if you confirm. Before pasting a key on your phone, compare the certificate fingerprint with the one on Mosaic. If you can’t verify it, choose **Type on device**. Both modes use API credits for OpenAI answers. If you remove the key, choose **Text only** for Whisper transcription.
 
 ## Clock, weather, and calendar
 
@@ -192,7 +199,7 @@ Swipe up from Home to open **Settings**. Tap **Wi-Fi** to scan nearby networks. 
 
 | Swipe up for Settings | Tap Wi-Fi to choose a network |
 | --- | --- |
-| ![Settings with Wi-Fi, Transcription server, OpenAI API key, Calendar, and Nearby planes](docs/screenshots/settings.png) | ![Wi-Fi picker connected to Mosaic Lab with password-protected and open networks listed](docs/screenshots/wifi.png) |
+| ![Settings with Wi-Fi, Transcription server, OpenAI API key, AI replies, Calendar, and Nearby planes](docs/screenshots/settings.png) | ![Wi-Fi picker connected to Mosaic Lab with password-protected and open networks listed](docs/screenshots/wifi.png) |
 
 Mosaic remembers the last network that gave it an IP address and tries to reconnect in the background at startup. If that network is out of range, open **Settings → Wi-Fi** to choose another. A failed connection keeps your previously saved network.
 

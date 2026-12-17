@@ -147,6 +147,7 @@ pub(crate) struct Face {
     session: RefCell<Option<Arc<Session>>>,
     wave: Cell<Option<[u32; 5]>>,
     press_started: Cell<u32>,
+    pending_press: Cell<Option<u32>>,
     touch_started: Cell<Option<u32>>,
     pending_tap: Cell<Option<Tap>>,
     coffee_started: Cell<Option<u32>>,
@@ -212,6 +213,7 @@ pub(super) unsafe fn install(home_tile: Widget) -> &'static Face {
             session: RefCell::new(None),
             wave: Cell::new(None),
             press_started: Cell::new(0),
+            pending_press: Cell::new(None),
             touch_started: Cell::new(None),
             pending_tap: Cell::new(None),
             coffee_started: Cell::new(None),
@@ -468,9 +470,13 @@ impl Face {
             self.short_tap();
             return;
         }
-        let session = server_settings::load()
-            .ok_or("Set your Mac's address in Settings > Transcription server.")
-            .and_then(|server| Session::start(Request::Record { press, server }));
+        let session = if crate::settings::voice_enabled() {
+            Session::start(Request::Realtime { press })
+        } else {
+            server_settings::load()
+                .ok_or("Set your Mac's address in Settings > Transcription server.")
+                .and_then(|server| Session::start(Request::Record { press, server }))
+        };
         match session {
             Ok(session) => {
                 self.session.replace(Some(session));
@@ -490,6 +496,7 @@ impl Face {
     }
 
     fn dismiss(&self) {
+        self.pending_press.set(None);
         self.clear_touch();
         self.set_retry(None);
         if let Some(session) = self.session.take() {
@@ -621,20 +628,38 @@ unsafe extern "C" fn resume_animation(event: Widget) {
     }
 }
 
+fn voice_update(outcome: Option<Outcome>, interrupted: bool) -> (bool, Option<Outcome>) {
+    let finished = matches!(&outcome, Some(result) if !matches!(result, Outcome::Progress(_)));
+    (finished, if interrupted { None } else { outcome })
+}
+
 unsafe extern "C" fn poll_inputs(timer: Widget) {
     let face = unsafe { &*lv_timer_get_user_data(timer).cast::<Face>() };
     let input = ai_button::read();
     // All widgets stay on the LVGL task, including progressive answer updates.
     let session = face.session.borrow().clone();
     if let Some(session) = session {
-        if let Some(outcome) = session.take_result() {
-            if !matches!(outcome, Outcome::Progress(_)) {
-                face.session.take();
-            }
+        let speaking = session.speaking.load(core::sync::atomic::Ordering::Acquire);
+        if input.pressed && session.realtime && speaking {
+            session.cancel();
+            face.pending_press.set(Some(input.id));
+        }
+        let interrupted = face.pending_press.get().is_some();
+        let (finished, outcome) = voice_update(session.take_result(), interrupted);
+        if finished {
+            face.session.take();
+        }
+        // Ignore late captions and cancellation messages from the old turn.
+        // Its final result signals that the audio worker is free again.
+        if interrupted {
+            face.set_wave(None);
+        } else if let Some(outcome) = outcome {
             match outcome {
                 Outcome::ShortTap => face.short_tap(),
                 Outcome::Progress(text) | Outcome::Message(text) => {
-                    face.set_wave(None);
+                    if !speaking || face.session.borrow().is_none() {
+                        face.set_wave(None);
+                    }
                     // The panel is already visible. Keep its scroll position as words arrive.
                     unsafe {
                         lv_label_set_text(face.message, text.as_ptr());
@@ -652,19 +677,22 @@ unsafe extern "C" fn poll_inputs(timer: Widget) {
         } else if session
             .transcribing
             .load(core::sync::atomic::Ordering::Acquire)
+            && face.wave.get().is_some()
         {
-            if face.wave.get().is_some() {
-                face.set_wave(None);
-                face.message(c"Transcribing...");
-            }
-        } else if let Some(mut wave) = face.wave.get() {
+            face.set_wave(None);
+            face.message(c"Transcribing...");
+        }
+        if !interrupted && !finished && (speaking || face.wave.get().is_some()) {
+            let mut wave = face.wave.get().unwrap_or_default();
             wave.rotate_left(1);
             wave[4] = session.level.load(core::sync::atomic::Ordering::Relaxed);
             face.set_wave(Some(wave));
         }
     }
     if face.session.borrow().is_none() {
-        if input.pressed {
+        if let Some(press) = face.pending_press.take() {
+            face.begin(press);
+        } else if input.pressed {
             face.begin(input.id);
         } else if face.wave.get().is_some()
             && unsafe { lv_tick_get() }.wrapping_sub(face.press_started.get()) >= SHORT_TAP_POSE_MS
@@ -885,6 +913,17 @@ unsafe extern "C" fn draw(event: Widget) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interruption_discards_stale_captions_but_waits_for_worker_exit() {
+        let caption = || Some(Outcome::Progress(c"Hello".into()));
+        let done = || Some(Outcome::Message(c"Cancelled".into()));
+        assert!(matches!(voice_update(None, true), (false, None)));
+        assert!(matches!(voice_update(caption(), true), (false, None)));
+        assert!(matches!(voice_update(done(), true), (true, None)));
+        assert!(matches!(voice_update(caption(), false), (false, Some(_))));
+        assert!(matches!(voice_update(done(), false), (true, Some(_))));
+    }
 
     #[test]
     fn coffee_requires_two_quick_taps_near_each_other_even_when_the_clock_wraps() {

@@ -14,8 +14,11 @@ use core::{
     },
 };
 
-const MAX_SAMPLES: usize = 15 * SAMPLE_RATE;
-const BLOCK: usize = SAMPLE_RATE / 50; // 20 ms of mono audio
+mod realtime;
+mod websocket;
+
+const BLOCKS: usize = 15 * 50; // 15 seconds of 20 ms blocks
+const MAX_SAMPLES: usize = BLOCKS * (SAMPLE_RATE / 50);
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
@@ -51,13 +54,13 @@ unsafe extern "C" {
 
 struct Microphone(Handle);
 impl Microphone {
-    fn open() -> Result<Self, Failure> {
+    fn open(rate: usize) -> Result<Self, Failure> {
         let mic = unsafe { bsp_audio_codec_microphone_init() };
         let mut format = SampleFormat {
             bits: 16,
             channels: 1,
             channel_mask: 0,
-            rate: SAMPLE_RATE as u32,
+            rate: rate as u32,
             mclk_multiple: 0,
         };
         if mic.is_null() || unsafe { esp_codec_dev_open(mic, &mut format) } != 0 {
@@ -116,6 +119,7 @@ impl Drop for Clip {
 
 pub(super) enum Request {
     Record { press: u32, server: SocketAddrV4 },
+    Realtime { press: u32 },
     Retry(CString),
 }
 
@@ -132,6 +136,8 @@ pub(super) enum Outcome {
 
 pub(super) struct Session {
     cancelled: AtomicBool,
+    pub realtime: bool,
+    pub speaking: AtomicBool,
     pub level: AtomicU32,
     pub transcribing: AtomicBool,
     // A single-slot mailbox coalesces fast answer updates between LVGL ticks.
@@ -140,7 +146,7 @@ pub(super) struct Session {
 
 impl Session {
     pub fn start(request: Request) -> Result<Arc<Self>, Failure> {
-        if matches!(request, Request::Record { .. }) && !audio::ready() {
+        if !matches!(request, Request::Retry(_)) && !audio::ready() {
             return Err("Starting audio. Press AI again in a moment.");
         }
         if !unsafe { wifi_station_is_connected() } {
@@ -151,6 +157,8 @@ impl Session {
         }
         let session = Arc::new(Self {
             cancelled: AtomicBool::new(false),
+            realtime: matches!(request, Request::Realtime { .. }),
+            speaking: AtomicBool::new(false),
             level: AtomicU32::new(0),
             transcribing: AtomicBool::new(false),
             result: AtomicPtr::new(ptr::null_mut()),
@@ -160,7 +168,7 @@ impl Session {
             xTaskCreatePinnedToCore(
                 worker,
                 c"voice".as_ptr(),
-                16_384,
+                if session.realtime { 24_576 } else { 16_384 },
                 arg.cast(),
                 4,
                 ptr::null_mut(),
@@ -201,22 +209,27 @@ impl Session {
         !self.cancelled.load(Relaxed) && ai_button::still_held(press)
     }
 
-    fn record(&self, press: u32) -> Result<Option<Clip>, Failure> {
+    fn capture(
+        &self,
+        press: u32,
+        rate: usize,
+        mut append: impl FnMut(&[i16]),
+    ) -> Result<bool, Failure> {
         if !self.holding(press) {
-            return Ok(None);
+            return Ok(false);
         }
-        let mut clip = Clip::new()?;
         let _codec = audio::lock_codec(1000).ok_or("Audio is busy. Hold AI and try again.")?;
         if !self.holding(press) {
-            return Ok(None);
+            return Ok(false);
         }
-        let mic = Microphone::open()?;
-        let mut block = [0_i16; BLOCK];
+        let mic = Microphone::open(rate)?;
+        let mut buf = [0_i16; realtime::RATE / 50];
+        let block = &mut buf[..rate / 50];
         let mut peak = 0;
-        while clip.samples < MAX_SAMPLES && self.holding(press) {
-            if unsafe {
-                esp_codec_dev_read(mic.0, block.as_mut_ptr(), size_of_val(&block) as c_int)
-            } != 0
+        let mut samples = 0;
+        while samples < BLOCKS * block.len() && self.holding(press) {
+            if unsafe { esp_codec_dev_read(mic.0, block.as_mut_ptr(), size_of_val(block) as c_int) }
+                != 0
             {
                 return Err("Microphone read failed. Try again.");
             }
@@ -231,22 +244,25 @@ impl Session {
                 .unwrap_or(0);
             peak = peak.max(amplitude);
             self.level.store((amplitude / 160).min(32), Relaxed);
-            clip.append(&block);
+            append(block);
+            samples += block.len();
         }
-        if clip.samples < SAMPLE_RATE / 8 {
-            return Ok(None);
+        if samples < rate / 8 {
+            return Ok(false);
         }
         if peak < 16 {
             return Err("No speech detected. Hold AI and try again.");
         }
-        Ok(Some(clip))
+        Ok(true)
     }
 
-    fn run(&self, request: Request) -> Result<Outcome, Failure> {
+    fn run(self: &Arc<Self>, request: Request) -> Result<Outcome, Failure> {
         let cancelled = || self.cancelled.load(Relaxed);
         let question = match request {
+            Request::Realtime { press } => return realtime::run(self, press),
             Request::Record { press, server } => {
-                let Some(clip) = self.record(press)? else {
+                let mut clip = Clip::new()?;
+                if !self.capture(press, SAMPLE_RATE, |b| clip.append(b))? {
                     return Ok(Outcome::ShortTap);
                 };
                 if cancelled() {

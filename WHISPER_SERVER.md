@@ -1,8 +1,11 @@
 # Set up voice transcription and OpenAI answers on Mosaic
 
-For **transcription only**, follow steps 1–4. Mosaic sends the recording over your local network to `whisper-server` on your Mac. The Mac returns the text to Mosaic. Connect both devices to the same trusted network before starting.
+Choose **Settings → AI replies** to switch modes. The choice survives a restart.
 
-For **spoken questions with on-screen answers**, also complete [step 5](#5-enable-openai-answers-on-mosaic). Mosaic sends the transcript to OpenAI using your API credits. Your Mac still handles the audio.
+- **Realtime voice** works without a Mac. Connect to Wi-Fi, [set up your OpenAI key](#5-enable-openai-answers-on-mosaic), then [select Realtime voice](#use-realtime-voice).
+- **Text only** is the default. Follow steps 1–4 for transcription. Add a key in [step 5](#5-enable-openai-answers-on-mosaic) for written answers.
+
+In **Text only**, Mosaic sends the recording to `whisper-server` on your Mac over the local network. Connect both devices to the same trusted network. With a key saved, Mosaic sends the transcript to OpenAI for a written reply.
 
 The screenshots show the 480 × 480 simulator with example data. Use your Mac’s address and the QR code and fingerprint on your own Mosaic.
 
@@ -66,7 +69,7 @@ When upgrading, [flash the full firmware](README.md#flash-and-run) with `idf.py 
 
 ### Add or replace a key
 
-1. Create a dedicated [OpenAI project API key](https://platform.openai.com/api-keys) with permission to create Responses. Answer requests use that project's API billing.
+1. Create a dedicated [OpenAI project API key](https://platform.openai.com/api-keys) with access to Realtime for voice or permission to create Responses for text. Answer requests use that project's API billing.
 2. Connect your phone and Mosaic to the same trusted Wi-Fi. Let Mosaic sync its clock. In **Settings → OpenAI API key**, scan the QR code **on your board** and keep that screen open. The code contains a temporary HTTPS address. The example below cannot pair a device.
 3. Each session uses a new self-signed certificate, so your browser may warn you. **Before entering a key**, open the browser’s certificate details and compare the entire SHA-256 fingerprint with both lines on Mosaic. Ignore spaces, colons and letter case. If they differ or you cannot inspect the fingerprint, close the page and use **Type on device**. Never install a trusted root or profile for this setup.
 4. On your phone, paste the key into **Project API key** and tap **Save key** or **Replace key**. Mosaic returns to Settings. A masked preview such as `***Demo` confirms that the key was saved.
@@ -75,11 +78,21 @@ When upgrading, [flash the full firmware](README.md#flash-and-run) with `idf.py 
 | --- | --- |
 | ![Example QR code with two SHA-256 fingerprint lines and the Type on device option](docs/screenshots/openai-qr.png) | ![Settings shows the Whisper address and the masked key preview ***Demo](docs/screenshots/openai-saved.png) |
 
-Saving, leaving the screen, losing Wi-Fi or waiting five minutes closes setup. **Try again** generates a new link and fingerprint. **Remove key** returns Mosaic to transcription only. The hardware key stays in the chip. Revoke the API key in OpenAI if you lose the board.
+Saving, leaving the screen, losing Wi-Fi or waiting five minutes closes setup. **Try again** generates a new link and fingerprint. **Remove key** disables OpenAI requests. Choose **Text only** to keep using Whisper. The hardware key stays in the chip. Revoke the API key in OpenAI if you lose the board.
+
+### Use Realtime voice
+
+1. Open **Settings → AI replies → Realtime voice**. Your saved Whisper address stays available if you switch back later.
+2. On the face or dashboard, hold **AI** and speak. Mosaic streams microphone audio directly to OpenAI over a secure WebSocket. Release to finish, or let the 15-second limit end the recording.
+3. Listen to the AI-generated reply and read the captions. Swipe over the text to scroll. Tap to stop and dismiss, or hold **AI** during playback to interrupt and start another question.
+
+![AI replies showing the two modes and Realtime voice selected](docs/screenshots/ai-replies.png)
+
+Each question starts a new session with `gpt-realtime-2.1-mini` using the Marin voice and 24 kHz mono PCM in both directions. Mosaic sends audio while you speak, so canceling cannot retract audio already sent. If the connection fails, check Wi-Fi, clock sync, API credits and Realtime access. Voice mode never falls back to your Mac automatically.
 
 ### Ask a question
 
-Hold **AI**, ask a question and release. Your words appear with **Thinking...** while Mosaic waits for the first part of the answer. The reply replaces the question as it arrives. Swipe vertically over the text to read longer answers. Tap to dismiss.
+In **Text only** mode, configure Whisper and add a key. Hold **AI**, ask a question and release. Your words appear with **Thinking...** while Mosaic waits for the first part of the answer. The reply replaces the question as it arrives. Swipe vertically over the text to read longer answers. Tap to dismiss.
 
 | Waiting for an answer | Reading the reply | If the request times out |
 | --- | --- | --- |

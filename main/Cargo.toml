@@ -9,6 +9,7 @@ path = "demo.rs"
 crate-type = ["staticlib"]
 
 [dependencies]
+base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
 chrono = { version = "0.4", default-features = false }
 httparse = { version = "1.10", default-features = false }
 libm = "0.2"

@@ -5,11 +5,13 @@ use crate::{
     lvgl::*,
 };
 use alloc::{boxed::Box, format, string::String};
+mod replies;
 use core::{
     ffi::CStr,
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
+pub(super) use replies::voice_enabled;
 
 pub(super) const PAPER: u32 = 0xf8f9fb;
 pub(super) const SURFACE: u32 = 0xffffff;
@@ -246,14 +248,20 @@ pub(super) unsafe fn install(tile: Widget, open_wifi: Callback) -> Entries {
         let title = dashboard_label(tile, 20, 25, 440, 32, INK, false);
         lv_label_set_text(title, c"Settings".as_ptr());
 
-        let list = list(tile, 84, 5 * ROW_HEIGHT + 2);
+        const MENU_HEIGHT: i32 = 58;
+        let list = list(tile, 76, 6 * MENU_HEIGHT + 2);
         // Vertical drags on the menu belong to the Home/Settings tileview.
         lv_obj_remove_flag(list, SCROLLABLE);
-        let entry = |symbol, title| row(list, symbol, title, c"", false, true);
+        let entry = |symbol, title| {
+            let item = row(list, symbol, title, c"", false, true);
+            lv_obj_set_size(item.button, lv_pct(100), MENU_HEIGHT);
+            item
+        };
         let wifi = entry(WIFI, c"Wi-Fi");
         lv_obj_add_event_cb(wifi.button, open_wifi, CLICKED, ptr::null_mut());
         let transcription = entry(c"\u{f01c}", c"Transcription server");
         let api_key = entry(c"\u{f11c}", c"OpenAI API key");
+        replies::install(entry(c"\u{f028}", c"AI replies"));
         let calendar = entry(c"\u{f00b}", c"Calendar");
         let planes = entry(c"\u{f124}", c"Nearby planes");
 
