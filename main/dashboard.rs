@@ -153,6 +153,7 @@ unsafe extern "C" fn detach_swipe_hint(event: Widget) {
 }
 
 struct Home {
+    usage: crate::settings::usage::Page,
     wifi: crate::settings::WifiSummary,
     key_setup: &'static crate::server_settings::KeySetup,
     flights: *mut crate::flights::ui::Flights,
@@ -220,6 +221,7 @@ unsafe extern "C" fn mosaic_home_create(
             tile,
         );
         Box::into_raw(Box::new(Home {
+            usage: entries.usage,
             wifi: entries.wifi,
             key_setup,
             calendar,
@@ -292,6 +294,11 @@ impl Home {
     }
 }
 
+pub(crate) fn local_date() -> Option<i32> {
+    let mut t = Clock::default();
+    unsafe { dashboard_clock_read(&mut t) }.then_some(t.date)
+}
+
 // All accesses to Home are serialized by LVGL's display lock, including fetch completion.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mosaic_home_tick(model: *mut Home) {
@@ -299,6 +306,7 @@ unsafe extern "C" fn mosaic_home_tick(model: *mut Home) {
     let mut t = Clock::default();
     let clock = unsafe { dashboard_clock_read(&mut t) }.then_some(t);
     home.update_clock(clock);
+    home.usage.refresh(clock.map(|c| c.date));
     let online = unsafe { wifi_station_is_connected() };
     home.wifi.refresh(online);
     home.key_setup.tick(online);

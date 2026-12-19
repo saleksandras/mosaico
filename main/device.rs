@@ -65,18 +65,26 @@ impl Nvs {
         self.read_bounded(key, 1024)
     }
     pub fn read_bounded(&self, key: &CStr, limit: usize) -> Option<Vec<u8>> {
+        self.read_checked(key, limit).ok().flatten()
+    }
+    // Read-modify-write callers must distinguish a new key from a failed read.
+    pub fn read_checked(&self, key: &CStr, limit: usize) -> Result<Option<Vec<u8>>, ()> {
+        const ESP_ERR_NVS_NOT_FOUND: i32 = 0x1102;
         // Configuration is read during display startup on the main task.
         let mut len = limit;
         let mut buf = Vec::<u8>::new();
-        buf.try_reserve_exact(len).ok()?;
+        buf.try_reserve_exact(len).map_err(|_| ())?;
         buf.resize(len, 0);
         let status =
             unsafe { nvs_get_blob(self.0, key.as_ptr(), buf.as_mut_ptr().cast(), &mut len) };
+        if status == ESP_ERR_NVS_NOT_FOUND {
+            return Ok(None);
+        }
         if status != 0 || len > buf.len() {
-            return None;
+            return Err(());
         }
         buf.truncate(len);
-        Some(buf)
+        Ok(Some(buf))
     }
     pub fn store<T: serde::Serialize>(&self, key: &CStr, value: Option<&T>) -> bool {
         let result = if let Some(v) = value {

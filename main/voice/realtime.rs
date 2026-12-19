@@ -20,7 +20,7 @@ const CONFIG: &[u8] = br#"{
     "session": {
         "type": "realtime",
         "output_modalities": ["audio"],
-        "instructions": "Respond in the language the user speaks. Give a clear answer in one to three short sentences suitable for speaking aloud.",
+        "instructions": "Answer in English. Prefer a single sentence under 15 words. Skip greetings, introductions and repetition. Give longer explanations only when explicitly requested.",
         "audio": {
             "input": {"format": {"type": "audio/pcm", "rate": 24000}, "turn_detection": null},
             "output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marin"}
@@ -135,6 +135,7 @@ fn upload<'a>(
     recording: &Recording,
     key: &core::ffi::CStr,
 ) -> Result<Option<websocket::Socket<websocket::Connection<'a>>>, Failure> {
+    let mut detector = super::vad::Detector::default();
     let mut socket = None;
     let mut pcm = Vec::with_capacity(8 * RATE / 50 * 2);
     let mut buf = Vec::new();
@@ -150,11 +151,12 @@ fn upload<'a>(
         };
         match packet {
             Packet::Samples(block) => {
-                for sample in block {
-                    pcm.extend_from_slice(&sample.to_le_bytes());
+                let ready = detector.push(block);
+                if ready.is_empty() {
+                    continue;
                 }
-                // Avoid connecting for a quick tap. Send small batches while held.
-                if socket.is_none() && pcm.len() >= RATE / 8 * 2 {
+                // Open a paid session only after sustained speech is detected.
+                if socket.is_none() {
                     let mut ws = websocket::connect(key, &session.cancelled)?;
                     ws.send(CONFIG)?;
                     loop {
@@ -166,11 +168,18 @@ fn upload<'a>(
                     }
                     socket = Some(ws);
                 }
-                if let Some(ws) = socket.as_mut()
-                    && pcm.len() >= 4 * RATE / 50 * 2
-                {
-                    append(ws, &pcm)?;
-                    pcm.clear();
+                let ws = socket.as_mut().ok_or(INVALID)?;
+                for i in ready {
+                    let Some(Packet::Samples(samples)) = recording.get(i) else {
+                        return Err(INVALID);
+                    };
+                    for sample in samples {
+                        pcm.extend_from_slice(&sample.to_le_bytes());
+                    }
+                    if pcm.len() >= 4 * RATE / 50 * 2 {
+                        append(ws, &pcm)?;
+                        pcm.clear();
+                    }
                 }
             }
             Packet::End(result) => {
@@ -181,7 +190,7 @@ fn upload<'a>(
             }
         }
     }
-    let mut ws = socket.ok_or(INVALID)?;
+    let mut ws = socket.ok_or("No speech detected. Hold AI and try again.")?;
     if !pcm.is_empty() {
         append(&mut ws, &pcm)?;
     }
@@ -272,6 +281,7 @@ fn receive(
                 ));
             }
             "response.done" => {
+                crate::usage::record(crate::usage::Model::RealtimeMini, buf);
                 if event.response.map(|r| r.status) != Some("completed") {
                     return Err(INCOMPLETE);
                 }

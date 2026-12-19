@@ -37,7 +37,7 @@ add_custom_command(
             "${CARGO}" build --release --locked --target "${rust_target}"
             --target-dir "${cargo_dir}" --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
     DEPENDS Cargo.toml Cargo.lock demo.rs lvgl.rs ai_button.rs audio.rs
-            voice/realtime.rs voice/websocket.rs settings/replies.rs
+            voice/realtime.rs voice/vad.rs voice/websocket.rs settings/replies.rs settings/usage.rs usage.rs
             heart_rate/mod.rs heart_rate/transport.rs heart_rate/nimble.rs heart_rate/ui.rs
             "${CMAKE_BINARY_DIR}/config/sdkconfig.h"
             angle_game.rs angle_screen.rs camera.rs camera_screen.rs photo_store.rs photo_jpeg.rs dashboard.rs face.rs motion.rs voice.rs whisper.rs openai.rs tls.rs

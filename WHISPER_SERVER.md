@@ -83,12 +83,37 @@ Saving, leaving the screen, losing Wi-Fi or waiting five minutes closes setup. *
 ### Use Realtime voice
 
 1. Open **Settings → AI replies → Realtime voice**. Your saved Whisper address stays available if you switch back later.
-2. On the face or dashboard, hold **AI** and speak. Mosaic streams microphone audio directly to OpenAI over a secure WebSocket. Release to finish, or let the 15-second limit end the recording.
+2. On the face or dashboard, hold **AI** and speak. Mosaic checks for speech on the device before opening a secure WebSocket to OpenAI. Release to finish, or let the 15-second limit end the recording.
 3. Listen to the AI-generated reply and read the captions. Swipe over the text to scroll. Tap to stop and dismiss, or hold **AI** during playback to interrupt and start another question.
 
 ![AI replies showing the two modes and Realtime voice selected](docs/screenshots/ai-replies.png)
 
 Each question starts a new session with `gpt-realtime-2.1-mini` using the Marin voice and 24 kHz mono PCM in both directions. Mosaic sends audio while you speak, so canceling cannot retract audio already sent. If the connection fails, check Wi-Fi, clock sync, API credits and Realtime access. Voice mode never falls back to your Mac automatically.
+
+### How Mosaic detects speech
+
+**Keep holding AI while you pause to think.** Mosaic keeps recording locally until you release the button or reach 15 seconds. In Realtime voice mode, quick taps and recordings without detected speech stay on the ESP32-S31. The detector opens no OpenAI connection for those recordings. Text only mode uses a separate recording path.
+
+The [Rust voice activity detector](main/voice/vad.rs) checks 20 ms of audio at a time. It averages each group of three samples to analyze the sound at 8 kHz. The [Realtime uploader](main/voice/realtime.rs) sends the original 24 kHz audio.
+
+1. **Check for speech-like sound.** Mosaic reduces low-frequency rumble, measures the signal level against an adaptive noise threshold and counts how often the waveform crosses zero. It looks for a repeating pattern with a pitch around 80–400 Hz.
+2. **Confirm speech before connecting.** At least four of the last seven frames must qualify, including the current frame. The strongest qualifying frame must be at least 20% louder in amplitude than the weakest. This helps reject clicks and steady tones. Once speech starts, the detector relaxes this rule so a sustained vowel can continue.
+3. **Keep the edges of words.** Mosaic includes up to 120 ms before the first qualifying frame in the confirmed group and up to 200 ms after the last detected speech. This helps preserve quiet consonants.
+4. **Hold back silence.** After those 200 ms, Mosaic keeps the remaining audio in its recording buffer. If it detects speech again, it sends the entire pause in order before the next words. If you release the button, the remaining silence stays on the device.
+
+For example, a six-second button press might contain the following audio.
+
+| Time | Recorded sound | Audio sent |
+| --- | --- | --- |
+| 0–1 s | Leading silence | Last 120 ms |
+| 1–2 s | “What is” | 1 s |
+| 2–3 s | Pause | Full 1 s when speech resumes |
+| 3–4 s | “the capital of France?” | 1 s |
+| 4–6 s | Trailing silence | First 200 ms |
+
+With those detection boundaries, Mosaic sends **3.32 seconds of audio**, about 45% less input audio. The savings depend on how much silence surrounds your question. Trimming has no effect on the length of the spoken reply.
+
+The detector cannot identify who is speaking. A television, music or nearby conversation can trigger it. Whispers and very quiet speech may go undetected. If you see **No speech detected**, try speaking in your normal voice closer to the microphone.
 
 ### Ask a question
 

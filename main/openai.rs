@@ -69,6 +69,7 @@ pub(super) fn answer(
         },
         answer,
         update,
+        |data| crate::usage::record(crate::usage::Model::Sol, data),
     )
 }
 
@@ -204,6 +205,7 @@ fn read_answer(
     read: impl FnMut(&mut [u8]) -> Result<usize, Failure>,
     answer: &mut String,
     mut update: impl FnMut(&str),
+    meter: impl FnOnce(&[u8]),
 ) -> Result<(), Failure> {
     let mut reader = Reader {
         read,
@@ -237,9 +239,16 @@ fn read_answer(
                     answer.push_str(&delta);
                     update(answer);
                 }
-                "response.completed" if !answer.trim().is_empty() => return Ok(()),
-                "response.completed" => return Err("OpenAI returned an empty answer."),
-                "response.incomplete" => return Err("OpenAI stopped before finishing the answer."),
+                "response.completed" | "response.incomplete" => {
+                    meter(&data);
+                    return if event.kind == "response.incomplete" {
+                        Err("OpenAI stopped before finishing the answer.")
+                    } else if answer.trim().is_empty() {
+                        Err("OpenAI returned an empty answer.")
+                    } else {
+                        Ok(())
+                    };
+                }
                 "error" | "response.failed" => return Err("OpenAI could not finish the answer."),
                 _ => (),
             }
@@ -274,6 +283,7 @@ mod tests {
             },
             &mut answer,
             |text| update(text),
+            |_| {},
         )?;
         Ok(answer)
     }

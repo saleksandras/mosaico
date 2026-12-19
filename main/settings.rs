@@ -6,6 +6,7 @@ use crate::{
 };
 use alloc::{boxed::Box, format, string::String};
 mod replies;
+pub(crate) mod usage;
 use core::{
     ffi::CStr,
     ptr,
@@ -235,6 +236,7 @@ impl WifiSummary {
 }
 
 pub(super) struct Entries {
+    pub usage: usage::Page,
     pub wifi: WifiSummary,
     pub transcription: Row,
     pub api_key: Row,
@@ -245,16 +247,18 @@ pub(super) struct Entries {
 pub(super) unsafe fn install(tile: Widget, open_wifi: Callback) -> Entries {
     unsafe {
         dashboard_style_home(tile, PAPER, INK);
-        let title = dashboard_label(tile, 20, 25, 440, 32, INK, false);
+        let title = dashboard_label(tile, 20, 12, 440, 32, INK, false);
         lv_label_set_text(title, c"Settings".as_ptr());
 
-        const MENU_HEIGHT: i32 = 58;
-        let list = list(tile, 76, 6 * MENU_HEIGHT + 2);
+        const MENU_HEIGHT: i32 = 55;
+        let list = list(tile, 58, 7 * MENU_HEIGHT + 2);
         // Vertical drags on the menu belong to the Home/Settings tileview.
         lv_obj_remove_flag(list, SCROLLABLE);
         let entry = |symbol, title| {
             let item = row(list, symbol, title, c"", false, true);
             lv_obj_set_size(item.button, lv_pct(100), MENU_HEIGHT);
+            lv_obj_set_pos(item.subtitle, 52, 33);
+            lv_obj_set_size(item.subtitle, 334, 19);
             item
         };
         let wifi = entry(WIFI, c"Wi-Fi");
@@ -262,14 +266,16 @@ pub(super) unsafe fn install(tile: Widget, open_wifi: Callback) -> Entries {
         let transcription = entry(c"\u{f01c}", c"Transcription server");
         let api_key = entry(c"\u{f11c}", c"OpenAI API key");
         replies::install(entry(c"\u{f028}", c"AI replies"));
+        let usage = usage::install(entry(c"\u{f0e7}", c"AI usage"));
         let calendar = entry(c"\u{f00b}", c"Calendar");
         let planes = entry(c"\u{f124}", c"Nearby planes");
 
-        let hint = dashboard_label(tile, 20, 439, 440, 14, MUTED, false);
+        let hint = dashboard_label(tile, 20, 451, 440, 14, MUTED, false);
         lv_obj_set_style_text_align(hint, 2, 0); // LV_TEXT_ALIGN_CENTER
         lv_label_set_text(hint, c"\u{f078}  Swipe down for Home".as_ptr());
 
         Entries {
+            usage,
             wifi: WifiSummary {
                 subtitle: wifi.subtitle,
                 online: None,

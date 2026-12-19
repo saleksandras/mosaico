@@ -145,7 +145,13 @@ Choose **Settings → AI replies**. Mosaic remembers your choice after restart. 
 | [Whisper on your Mac](WHISPER_SERVER.md) transcribes the recording. With an OpenAI key, Mosaic sends the transcript for a written answer. Without a key, you see the transcript. | Mosaic streams microphone audio directly to OpenAI and plays the AI-generated reply with captions. Requires Wi-Fi and an OpenAI API key. Works without a Mac. |
 | ![Settings showing AI replies set to Text only](docs/screenshots/settings.png) | ![AI replies with Realtime voice selected](docs/screenshots/ai-replies.png) |
 
-In **Realtime voice**, hold AI during playback to interrupt and ask another question. Tap to stop or dismiss. Each press starts a new conversation. Audio already sent to OpenAI cannot be recalled.
+In **Realtime voice**, Mosaic [detects speech on the device](WHISPER_SERVER.md#how-mosaic-detects-speech) before connecting to OpenAI. Keep holding **AI** through pauses. Release to finish your question.
+
+Hold **AI** during playback to interrupt and ask another question. Tap to stop or dismiss. Each question starts a new conversation. Audio already sent to OpenAI cannot be recalled.
+
+Open **Settings → AI usage** for estimated USD cost, question count and average cost per question for today and the current calendar month. Mosaic uses the dashboard clock and saves totals across restarts. Tracking begins with this firmware and covers only this device.
+
+Each voice or text request with a final OpenAI usage report counts once, including retries. Local Whisper transcription is excluded. Interrupted replies may be missing if the connection closes before the report arrives. Estimates use the [standard token prices](https://developers.openai.com/api/docs/pricing) stored in [usage.rs](main/usage.rs). Check your OpenAI account for actual charges.
 
 In **Text only**, enter the Mac’s address in **Settings → Transcription server**. Mosaic sends the recording to Whisper when you release AI.
 

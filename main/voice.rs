@@ -15,6 +15,7 @@ use core::{
 };
 
 mod realtime;
+mod vad;
 mod websocket;
 
 const BLOCKS: usize = 15 * 50; // 15 seconds of 20 ms blocks

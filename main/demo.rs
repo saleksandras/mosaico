@@ -22,6 +22,7 @@ mod photo_store;
 mod server_settings;
 mod settings;
 mod tls;
+mod usage;
 mod voice;
 mod weather;
 mod whisper;
